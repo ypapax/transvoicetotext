@@ -386,7 +386,7 @@ class TranscriptionApp:
         list_frame.rowconfigure(0, weight=1)
 
         # Treeview for history
-        columns = ('Date', 'File', 'Duration', 'Time', 'Words', 'Model')
+        columns = ('Date', 'File', 'Duration', 'Time', 'Words', 'Model', 'Language')
         self.history_tree = ttk.Treeview(list_frame, columns=columns, show='tree headings', height=15)
 
         # Configure columns
@@ -397,7 +397,7 @@ class TranscriptionApp:
         self.history_tree.column('Date', width=150)
 
         self.history_tree.heading('File', text='Audio File')
-        self.history_tree.column('File', width=200)
+        self.history_tree.column('File', width=180)
 
         self.history_tree.heading('Duration', text='Audio (min)')
         self.history_tree.column('Duration', width=80, anchor='center')
@@ -409,7 +409,10 @@ class TranscriptionApp:
         self.history_tree.column('Words', width=60, anchor='center')
 
         self.history_tree.heading('Model', text='Model')
-        self.history_tree.column('Model', width=80, anchor='center')
+        self.history_tree.column('Model', width=70, anchor='center')
+
+        self.history_tree.heading('Language', text='Language')
+        self.history_tree.column('Language', width=80, anchor='center')
 
         # Scrollbar
         scrollbar = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=self.history_tree.yview)
@@ -477,13 +480,17 @@ class TranscriptionApp:
         # Add history entries
         for entry in self.history:
             timestamp = datetime.fromisoformat(entry['timestamp']).strftime('%Y-%m-%d %H:%M')
+            # Get language, display "auto" for auto-detect or missing
+            language = entry.get('language', 'auto')
+            lang_display = 'auto' if language in ['auto', None] else language
             self.history_tree.insert('', 'end', values=(
                 timestamp,
                 entry['filename'],
                 f"{entry['audio_duration_minutes']:.1f}",
                 f"{entry['transcription_time_minutes']:.1f}",
                 entry['word_count'],
-                entry['model_size']
+                entry['model_size'],
+                lang_display
             ))
 
     def on_history_select(self, event):
@@ -501,13 +508,16 @@ class TranscriptionApp:
             self.selected_history_entry = entry
 
             # Update stats
+            language = entry.get('language', 'auto')
+            lang_display = 'auto' if language in ['auto', None] else language
             stats = (
                 f"File: {entry['filename']} | "
                 f"Audio: {entry['audio_duration_minutes']:.1f} min | "
                 f"Transcription: {entry['transcription_time_minutes']:.1f} min | "
                 f"Words: {entry['word_count']} | "
                 f"Characters: {entry['char_count']} | "
-                f"Model: {entry['model_size']}"
+                f"Model: {entry['model_size']} | "
+                f"Language: {lang_display}"
             )
             self.history_stats_var.set(stats)
 
