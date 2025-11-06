@@ -386,7 +386,7 @@ class TranscriptionApp:
         list_frame.rowconfigure(0, weight=1)
 
         # Treeview for history
-        columns = ('Date', 'File', 'Duration', 'Time', 'Words', 'Model', 'Language')
+        columns = ('Date', 'File', 'Duration', 'Time', 'Speed', 'Words', 'Model', 'Language')
         self.history_tree = ttk.Treeview(list_frame, columns=columns, show='tree headings', height=15)
 
         # Configure columns
@@ -394,25 +394,28 @@ class TranscriptionApp:
         self.history_tree.column('#0', width=0, stretch=False)
 
         self.history_tree.heading('Date', text='Date & Time')
-        self.history_tree.column('Date', width=150)
+        self.history_tree.column('Date', width=130)
 
         self.history_tree.heading('File', text='Audio File')
-        self.history_tree.column('File', width=180)
+        self.history_tree.column('File', width=150)
 
         self.history_tree.heading('Duration', text='Audio (min)')
-        self.history_tree.column('Duration', width=80, anchor='center')
+        self.history_tree.column('Duration', width=75, anchor='center')
 
         self.history_tree.heading('Time', text='Trans. (min)')
-        self.history_tree.column('Time', width=80, anchor='center')
+        self.history_tree.column('Time', width=75, anchor='center')
+
+        self.history_tree.heading('Speed', text='Speed')
+        self.history_tree.column('Speed', width=60, anchor='center')
 
         self.history_tree.heading('Words', text='Words')
-        self.history_tree.column('Words', width=60, anchor='center')
+        self.history_tree.column('Words', width=55, anchor='center')
 
         self.history_tree.heading('Model', text='Model')
-        self.history_tree.column('Model', width=70, anchor='center')
+        self.history_tree.column('Model', width=60, anchor='center')
 
-        self.history_tree.heading('Language', text='Language')
-        self.history_tree.column('Language', width=80, anchor='center')
+        self.history_tree.heading('Language', text='Lang')
+        self.history_tree.column('Language', width=60, anchor='center')
 
         # Scrollbar
         scrollbar = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=self.history_tree.yview)
@@ -483,11 +486,19 @@ class TranscriptionApp:
             # Get language, display "auto" for auto-detect or missing
             language = entry.get('language', 'auto')
             lang_display = 'auto' if language in ['auto', None] else language
+
+            # Calculate speed ratio (transcription_time / audio_duration)
+            audio_min = entry['audio_duration_minutes']
+            trans_min = entry['transcription_time_minutes']
+            speed_ratio = trans_min / audio_min if audio_min > 0 else 0
+            speed_display = f"{speed_ratio:.2f}x"
+
             self.history_tree.insert('', 'end', values=(
                 timestamp,
                 entry['filename'],
-                f"{entry['audio_duration_minutes']:.1f}",
-                f"{entry['transcription_time_minutes']:.1f}",
+                f"{audio_min:.1f}",
+                f"{trans_min:.1f}",
+                speed_display,
                 entry['word_count'],
                 entry['model_size'],
                 lang_display
@@ -510,10 +521,16 @@ class TranscriptionApp:
             # Update stats
             language = entry.get('language', 'auto')
             lang_display = 'auto' if language in ['auto', None] else language
+
+            # Calculate speed ratio
+            audio_min = entry['audio_duration_minutes']
+            trans_min = entry['transcription_time_minutes']
+            speed_ratio = trans_min / audio_min if audio_min > 0 else 0
+
             stats = (
                 f"File: {entry['filename']} | "
-                f"Audio: {entry['audio_duration_minutes']:.1f} min | "
-                f"Transcription: {entry['transcription_time_minutes']:.1f} min | "
+                f"Audio: {audio_min:.1f} min | "
+                f"Transcription: {trans_min:.1f} min ({speed_ratio:.2f}x) | "
                 f"Words: {entry['word_count']} | "
                 f"Characters: {entry['char_count']} | "
                 f"Model: {entry['model_size']} | "
