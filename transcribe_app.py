@@ -35,6 +35,8 @@ class TranscriptionApp:
         self.audio_duration = 0
         self.estimated_time = None
         self.progress_thread = None
+        self.is_analyzing = False
+        self.analysis_start_time = None
 
         # Load settings
         self.settings = self.load_settings()
@@ -500,6 +502,18 @@ class TranscriptionApp:
             self.settings["last_directory"] = str(Path(filename).parent)
             self.save_settings()
 
+    def update_analysis_progress(self):
+        """Show progress during initial audio analysis phase"""
+        while self.is_analyzing:
+            elapsed = time.time() - self.analysis_start_time
+            elapsed_sec = int(elapsed)
+            dots = "." * ((elapsed_sec % 3) + 1)
+
+            self.root.after(0, self.progress_var.set,
+                f"Analyzing audio and detecting speech{dots} ({elapsed_sec}s elapsed)")
+
+            time.sleep(0.5)
+
     def update_progress(self):
         """Update progress bar and estimate remaining time"""
         while self.is_transcribing:
@@ -553,13 +567,21 @@ class TranscriptionApp:
             # Load model with faster-whisper (uses CTranslate2 for speed)
             self.model = WhisperModel(model_size, device="cpu", compute_type="int8")
 
-            # Get audio info first to estimate time
+            # Start analysis progress tracking
             skip_silence = self.skip_silence_var.get()
-            if skip_silence:
-                self.progress_var.set("Analyzing audio and detecting speech (this may take 1-2 minutes)...")
-            else:
-                self.progress_var.set("Analyzing audio file (this may take 1-2 minutes)...")
+            self.is_analyzing = True
+            self.analysis_start_time = time.time()
 
+            # Set progress bar to indeterminate (pulsing) mode during analysis
+            self.root.after(0, self.progress_bar.config, {'mode': 'indeterminate'})
+            self.root.after(0, self.progress_bar.start, 10)
+
+            # Start analysis progress thread
+            analysis_thread = threading.Thread(target=self.update_analysis_progress)
+            analysis_thread.daemon = True
+            analysis_thread.start()
+
+            # Analyze audio and start transcription
             segments_probe, info = self.model.transcribe(
                 self.selected_file,
                 language=language,
@@ -567,6 +589,13 @@ class TranscriptionApp:
                 vad_filter=skip_silence,
                 vad_parameters=dict(min_silence_duration_ms=500) if skip_silence else None
             )
+
+            # Analysis complete - stop analysis progress
+            self.is_analyzing = False
+
+            # Switch back to determinate mode
+            self.root.after(0, self.progress_bar.stop)
+            self.root.after(0, self.progress_bar.config, {'mode': 'determinate', 'value': 0})
 
             # Get audio duration
             self.audio_duration = info.duration
@@ -606,6 +635,7 @@ class TranscriptionApp:
 
         except Exception as e:
             error_msg = f"Error: {str(e)}"
+            self.is_analyzing = False  # Stop analysis progress if error
             self.root.after(0, self.show_error, error_msg)
         finally:
             self.root.after(0, self.transcription_complete)
