@@ -667,6 +667,9 @@ class TranscriptionApp:
         self.copy_btn.config(state=tk.NORMAL)
         self.save_btn.config(state=tk.NORMAL)
 
+        # Set progress to 100% on completion
+        self.progress_bar['value'] = 100
+
         # Update stats
         word_count = len(text.split())
         char_count = len(text)
@@ -682,7 +685,7 @@ class TranscriptionApp:
         self.stats_var.set(stats)
 
         self.progress_var.set(
-            f"Transcription complete! Processed {audio_min:.1f} min of audio in {trans_min:.1f} min"
+            f"✅ Transcription complete! Processed {audio_min:.1f} min of audio in {trans_min:.1f} min"
         )
 
         # Add to history
