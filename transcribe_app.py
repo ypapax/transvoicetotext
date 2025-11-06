@@ -507,7 +507,17 @@ class TranscriptionApp:
         while self.is_analyzing:
             elapsed = time.time() - self.analysis_start_time
             elapsed_sec = int(elapsed)
-            dots = "." * ((elapsed_sec % 3) + 1)
+
+            # Cycle through animation states
+            animation_state = elapsed_sec % 4
+            if animation_state == 0:
+                dots = ""
+            elif animation_state == 1:
+                dots = "."
+            elif animation_state == 2:
+                dots = ".."
+            else:
+                dots = "..."
 
             self.root.after(0, self.progress_var.set,
                 f"Analyzing audio and detecting speech{dots} ({elapsed_sec}s elapsed)")
