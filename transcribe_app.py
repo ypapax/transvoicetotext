@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Voice Transcription Desktop App
-Offline voice-to-text using OpenAI's Whisper
+TransVoice - Offline Voice Transcription
+Fast, private voice-to-text using OpenAI's Whisper
 """
 
 import tkinter as tk
@@ -18,14 +18,35 @@ from pathlib import Path
 class TranscriptionApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("Voice Transcription - Offline")
+        self.root.title("TransVoice - Offline Voice Transcription")
         self.root.geometry("900x700")
 
         # Paths
-        self.config_dir = Path.home() / ".voice_transcription"
+        self.config_dir = Path.home() / ".transvoice"
         self.config_dir.mkdir(exist_ok=True)
         self.config_file = self.config_dir / "settings.json"
         self.history_file = self.config_dir / "history.json"
+
+        # Supported languages by Whisper
+        self.languages = {
+            "Auto-detect": "auto",
+            "Afrikaans": "af", "Arabic": "ar", "Armenian": "hy", "Azerbaijani": "az",
+            "Belarusian": "be", "Bosnian": "bs", "Bulgarian": "bg", "Catalan": "ca",
+            "Chinese": "zh", "Croatian": "hr", "Czech": "cs", "Danish": "da",
+            "Dutch": "nl", "English": "en", "Estonian": "et", "Finnish": "fi",
+            "French": "fr", "Galician": "gl", "German": "de", "Greek": "el",
+            "Hebrew": "he", "Hindi": "hi", "Hungarian": "hu", "Icelandic": "is",
+            "Indonesian": "id", "Italian": "it", "Japanese": "ja", "Kannada": "kn",
+            "Kazakh": "kk", "Korean": "ko", "Latvian": "lv", "Lithuanian": "lt",
+            "Macedonian": "mk", "Malay": "ms", "Marathi": "mr", "Maori": "mi",
+            "Nepali": "ne", "Norwegian": "no", "Persian": "fa", "Polish": "pl",
+            "Portuguese": "pt", "Romanian": "ro", "Russian": "ru", "Serbian": "sr",
+            "Slovak": "sk", "Slovenian": "sl", "Spanish": "es", "Swahili": "sw",
+            "Swedish": "sv", "Tagalog": "tl", "Tamil": "ta", "Thai": "th",
+            "Turkish": "tr", "Ukrainian": "uk", "Urdu": "ur", "Vietnamese": "vi",
+            "Welsh": "cy"
+        }
+        self.language_names = list(self.languages.keys())
 
         # Variables
         self.selected_file = None
@@ -59,7 +80,7 @@ class TranscriptionApp:
                 pass
         return {
             "model_size": "medium",
-            "language": "auto",
+            "language": "auto",  # Saved as code, displayed as "Auto-detect"
             "last_directory": str(Path.home()),
             "skip_silence": True,
             "last_file": None
@@ -67,9 +88,13 @@ class TranscriptionApp:
 
     def save_settings(self):
         """Save current settings to file"""
+        # Convert language name to code for saving
+        lang_name = self.lang_var.get()
+        lang_code = self.languages.get(lang_name, "auto")
+
         self.settings = {
             "model_size": self.model_var.get(),
-            "language": self.lang_var.get(),
+            "language": lang_code,
             "last_directory": self.settings.get("last_directory", str(Path.home())),
             "skip_silence": self.skip_silence_var.get(),
             "last_file": self.selected_file
@@ -214,18 +239,18 @@ class TranscriptionApp:
         model_combo.grid(row=0, column=1, sticky=tk.W, padx=5)
         model_combo.bind('<<ComboboxSelected>>', lambda e: self.save_settings())
 
-        # Language selection
+        # Language selection with search
         ttk.Label(settings_frame, text="Language:").grid(row=1, column=0, sticky=tk.W, padx=5, pady=(5, 0))
-        self.lang_var = tk.StringVar(value="auto")
-        lang_combo = ttk.Combobox(
+        self.lang_var = tk.StringVar(value="Auto-detect")
+        self.lang_combo = ttk.Combobox(
             settings_frame,
             textvariable=self.lang_var,
-            values=["auto", "en", "ru"],
-            state="readonly",
+            values=self.language_names,
             width=40
         )
-        lang_combo.grid(row=1, column=1, sticky=tk.W, padx=5, pady=(5, 0))
-        lang_combo.bind('<<ComboboxSelected>>', lambda e: self.save_settings())
+        self.lang_combo.grid(row=1, column=1, sticky=tk.W, padx=5, pady=(5, 0))
+        self.lang_combo.bind('<<ComboboxSelected>>', lambda e: self.save_settings())
+        self.lang_combo.bind('<KeyRelease>', self.filter_languages)
 
         # Skip silence option
         self.skip_silence_var = tk.BooleanVar(value=True)
@@ -514,10 +539,28 @@ class TranscriptionApp:
             self.history_copy_btn.config(state=tk.DISABLED)
             self.history_save_btn.config(state=tk.DISABLED)
 
+    def filter_languages(self, event):
+        """Filter language dropdown based on typed text"""
+        typed = self.lang_var.get().lower()
+        if typed == '':
+            self.lang_combo['values'] = self.language_names
+        else:
+            filtered = [lang for lang in self.language_names if typed in lang.lower()]
+            self.lang_combo['values'] = filtered
+
     def apply_settings(self):
         """Apply loaded settings to UI"""
         self.model_var.set(self.settings.get("model_size", "medium"))
-        self.lang_var.set(self.settings.get("language", "auto"))
+
+        # Convert old language codes to new format
+        saved_lang = self.settings.get("language", "auto")
+        if saved_lang == "auto":
+            self.lang_var.set("Auto-detect")
+        else:
+            # Find language name from code
+            lang_name = next((name for name, code in self.languages.items() if code == saved_lang), "Auto-detect")
+            self.lang_var.set(lang_name)
+
         self.skip_silence_var.set(self.settings.get("skip_silence", True))
 
         # Restore last selected file if it exists
@@ -613,7 +656,11 @@ class TranscriptionApp:
     def transcribe(self):
         try:
             model_size = self.model_var.get()
-            language = self.lang_var.get() if self.lang_var.get() != "auto" else None
+
+            # Convert language name to code
+            lang_name = self.lang_var.get()
+            lang_code = self.languages.get(lang_name, "auto")
+            language = None if lang_code == "auto" else lang_code
 
             # Update progress
             self.progress_var.set(f"Loading Whisper {model_size} model...")
