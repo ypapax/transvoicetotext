@@ -8,6 +8,9 @@ import tkinter as tk
 from tkinter import ttk, filedialog, scrolledtext, messagebox
 import threading
 import os
+import json
+import time
+from datetime import datetime
 from faster_whisper import WhisperModel
 from pathlib import Path
 
@@ -16,15 +19,88 @@ class TranscriptionApp:
     def __init__(self, root):
         self.root = root
         self.root.title("Voice Transcription - Offline")
-        self.root.geometry("800x600")
+        self.root.geometry("900x700")
+
+        # Paths
+        self.config_dir = Path.home() / ".voice_transcription"
+        self.config_dir.mkdir(exist_ok=True)
+        self.config_file = self.config_dir / "settings.json"
+        self.history_file = self.config_dir / "history.json"
 
         # Variables
         self.selected_file = None
         self.model = None
         self.is_transcribing = False
+        self.transcription_start_time = None
+        self.audio_duration = 0
+
+        # Load settings
+        self.settings = self.load_settings()
+        self.history = self.load_history()
 
         # Setup UI
         self.setup_ui()
+
+        # Apply saved settings
+        self.apply_settings()
+
+    def load_settings(self):
+        """Load saved settings from file"""
+        if self.config_file.exists():
+            try:
+                with open(self.config_file, 'r') as f:
+                    return json.load(f)
+            except:
+                pass
+        return {
+            "model_size": "medium",
+            "language": "auto",
+            "last_directory": str(Path.home())
+        }
+
+    def save_settings(self):
+        """Save current settings to file"""
+        self.settings = {
+            "model_size": self.model_var.get(),
+            "language": self.lang_var.get(),
+            "last_directory": self.settings.get("last_directory", str(Path.home()))
+        }
+        with open(self.config_file, 'w') as f:
+            json.dump(self.settings, f, indent=2)
+
+    def load_history(self):
+        """Load transcription history"""
+        if self.history_file.exists():
+            try:
+                with open(self.history_file, 'r') as f:
+                    return json.load(f)
+            except:
+                pass
+        return []
+
+    def save_history(self):
+        """Save transcription history"""
+        with open(self.history_file, 'w') as f:
+            json.dump(self.history, f, indent=2)
+
+    def add_to_history(self, filename, text, audio_duration, transcription_time, model_size, language):
+        """Add transcription to history"""
+        entry = {
+            "timestamp": datetime.now().isoformat(),
+            "filename": filename,
+            "text": text,
+            "audio_duration_minutes": round(audio_duration / 60, 2),
+            "transcription_time_minutes": round(transcription_time / 60, 2),
+            "word_count": len(text.split()),
+            "char_count": len(text),
+            "model_size": model_size,
+            "language": language
+        }
+        self.history.insert(0, entry)  # Add to beginning
+        # Keep only last 100 entries
+        self.history = self.history[:100]
+        self.save_history()
+        self.refresh_history_tab()
 
     def setup_ui(self):
         # Main container with padding
@@ -35,7 +111,7 @@ class TranscriptionApp:
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(0, weight=1)
         main_frame.columnconfigure(0, weight=1)
-        main_frame.rowconfigure(4, weight=1)
+        main_frame.rowconfigure(1, weight=1)
 
         # Title
         title_label = ttk.Label(
@@ -45,9 +121,30 @@ class TranscriptionApp:
         )
         title_label.grid(row=0, column=0, pady=(0, 20))
 
+        # Create notebook for tabs
+        self.notebook = ttk.Notebook(main_frame)
+        self.notebook.grid(row=1, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
+
+        # Tab 1: Transcribe
+        self.transcribe_tab = ttk.Frame(self.notebook, padding="10")
+        self.notebook.add(self.transcribe_tab, text="Transcribe")
+
+        # Tab 2: History
+        self.history_tab = ttk.Frame(self.notebook, padding="10")
+        self.notebook.add(self.history_tab, text="History")
+
+        # Setup tabs
+        self.setup_transcribe_tab()
+        self.setup_history_tab()
+
+    def setup_transcribe_tab(self):
+        tab = self.transcribe_tab
+        tab.columnconfigure(0, weight=1)
+        tab.rowconfigure(5, weight=1)
+
         # File selection frame
-        file_frame = ttk.LabelFrame(main_frame, text="Audio File", padding="10")
-        file_frame.grid(row=1, column=0, sticky=(tk.W, tk.E), pady=(0, 10))
+        file_frame = ttk.LabelFrame(tab, text="Audio File", padding="10")
+        file_frame.grid(row=0, column=0, sticky=(tk.W, tk.E), pady=(0, 10))
         file_frame.columnconfigure(0, weight=1)
 
         self.file_label = ttk.Label(file_frame, text="No file selected")
@@ -57,8 +154,8 @@ class TranscriptionApp:
         select_btn.grid(row=0, column=1, padx=5)
 
         # Settings frame
-        settings_frame = ttk.LabelFrame(main_frame, text="Settings", padding="10")
-        settings_frame.grid(row=2, column=0, sticky=(tk.W, tk.E), pady=(0, 10))
+        settings_frame = ttk.LabelFrame(tab, text="Settings", padding="10")
+        settings_frame.grid(row=1, column=0, sticky=(tk.W, tk.E), pady=(0, 10))
 
         # Model selection
         ttk.Label(settings_frame, text="Model Size:").grid(row=0, column=0, sticky=tk.W, padx=5)
@@ -68,19 +165,10 @@ class TranscriptionApp:
             textvariable=self.model_var,
             values=["tiny", "base", "small", "medium", "large"],
             state="readonly",
-            width=30
+            width=40
         )
         model_combo.grid(row=0, column=1, sticky=tk.W, padx=5)
-
-        # Add model descriptions
-        model_descriptions = {
-            "tiny": "Tiny (~40MB) - Fastest, lowest accuracy",
-            "base": "Base (~75MB) - Fast, good for English",
-            "small": "Small (~150MB) - Good accuracy",
-            "medium": "Medium (~1.5GB) - Best for Russian (RECOMMENDED)",
-            "large": "Large (~3GB) - May not improve accuracy"
-        }
-        model_combo.set("medium")
+        model_combo.bind('<<ComboboxSelected>>', lambda e: self.save_settings())
 
         # Language selection
         ttk.Label(settings_frame, text="Language:").grid(row=1, column=0, sticky=tk.W, padx=5, pady=(5, 0))
@@ -90,13 +178,14 @@ class TranscriptionApp:
             textvariable=self.lang_var,
             values=["auto", "en", "ru"],
             state="readonly",
-            width=30
+            width=40
         )
         lang_combo.grid(row=1, column=1, sticky=tk.W, padx=5, pady=(5, 0))
+        lang_combo.bind('<<ComboboxSelected>>', lambda e: self.save_settings())
 
         # Action buttons
-        button_frame = ttk.Frame(main_frame)
-        button_frame.grid(row=3, column=0, pady=(0, 10))
+        button_frame = ttk.Frame(tab)
+        button_frame.grid(row=2, column=0, pady=(0, 10))
 
         self.transcribe_btn = ttk.Button(
             button_frame,
@@ -108,21 +197,26 @@ class TranscriptionApp:
 
         # Progress
         self.progress_var = tk.StringVar(value="")
-        self.progress_label = ttk.Label(main_frame, textvariable=self.progress_var)
-        self.progress_label.grid(row=4, column=0, sticky=tk.W, pady=(0, 5))
+        self.progress_label = ttk.Label(tab, textvariable=self.progress_var)
+        self.progress_label.grid(row=3, column=0, sticky=tk.W, pady=(0, 5))
 
-        self.progress_bar = ttk.Progressbar(main_frame, mode='indeterminate')
-        self.progress_bar.grid(row=5, column=0, sticky=(tk.W, tk.E), pady=(0, 10))
+        self.progress_bar = ttk.Progressbar(tab, mode='indeterminate')
+        self.progress_bar.grid(row=4, column=0, sticky=(tk.W, tk.E), pady=(0, 10))
 
         # Results frame
-        results_frame = ttk.LabelFrame(main_frame, text="Transcription Result", padding="10")
-        results_frame.grid(row=6, column=0, sticky=(tk.W, tk.E, tk.N, tk.S), pady=(0, 10))
+        results_frame = ttk.LabelFrame(tab, text="Transcription Result", padding="10")
+        results_frame.grid(row=5, column=0, sticky=(tk.W, tk.E, tk.N, tk.S), pady=(0, 10))
         results_frame.columnconfigure(0, weight=1)
-        results_frame.rowconfigure(1, weight=1)
+        results_frame.rowconfigure(2, weight=1)
+
+        # Stats label
+        self.stats_var = tk.StringVar(value="")
+        stats_label = ttk.Label(results_frame, textvariable=self.stats_var, font=('Helvetica', 9))
+        stats_label.grid(row=0, column=0, sticky=tk.W, pady=(0, 5))
 
         # Action buttons for results
         result_buttons = ttk.Frame(results_frame)
-        result_buttons.grid(row=0, column=0, sticky=tk.W, pady=(0, 5))
+        result_buttons.grid(row=1, column=0, sticky=tk.W, pady=(0, 5))
 
         self.copy_btn = ttk.Button(
             result_buttons,
@@ -144,23 +238,195 @@ class TranscriptionApp:
         self.result_text = scrolledtext.ScrolledText(
             results_frame,
             wrap=tk.WORD,
-            height=15,
-            font=('Helvetica', 12)
+            height=12,
+            font=('Helvetica', 11)
         )
-        self.result_text.grid(row=1, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
+        self.result_text.grid(row=2, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
 
         # Info label
         info_label = ttk.Label(
-            main_frame,
+            tab,
             text="Offline transcription using OpenAI's Whisper • 99+ languages supported",
             font=('Helvetica', 9),
             foreground='gray'
         )
-        info_label.grid(row=7, column=0, pady=(5, 0))
+        info_label.grid(row=6, column=0, pady=(5, 0))
+
+    def setup_history_tab(self):
+        tab = self.history_tab
+        tab.columnconfigure(0, weight=1)
+        tab.rowconfigure(1, weight=1)
+
+        # Header
+        header_frame = ttk.Frame(tab)
+        header_frame.grid(row=0, column=0, sticky=(tk.W, tk.E), pady=(0, 10))
+        header_frame.columnconfigure(0, weight=1)
+
+        ttk.Label(
+            header_frame,
+            text="Transcription History",
+            font=('Helvetica', 14, 'bold')
+        ).grid(row=0, column=0, sticky=tk.W)
+
+        clear_btn = ttk.Button(header_frame, text="Clear History", command=self.clear_history)
+        clear_btn.grid(row=0, column=1, padx=5)
+
+        # History list with scrollbar
+        list_frame = ttk.Frame(tab)
+        list_frame.grid(row=1, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
+        list_frame.columnconfigure(0, weight=1)
+        list_frame.rowconfigure(0, weight=1)
+
+        # Treeview for history
+        columns = ('Date', 'File', 'Duration', 'Time', 'Words', 'Model')
+        self.history_tree = ttk.Treeview(list_frame, columns=columns, show='tree headings', height=15)
+
+        # Configure columns
+        self.history_tree.heading('#0', text='')
+        self.history_tree.column('#0', width=0, stretch=False)
+
+        self.history_tree.heading('Date', text='Date & Time')
+        self.history_tree.column('Date', width=150)
+
+        self.history_tree.heading('File', text='Audio File')
+        self.history_tree.column('File', width=200)
+
+        self.history_tree.heading('Duration', text='Audio (min)')
+        self.history_tree.column('Duration', width=80, anchor='center')
+
+        self.history_tree.heading('Time', text='Trans. (min)')
+        self.history_tree.column('Time', width=80, anchor='center')
+
+        self.history_tree.heading('Words', text='Words')
+        self.history_tree.column('Words', width=60, anchor='center')
+
+        self.history_tree.heading('Model', text='Model')
+        self.history_tree.column('Model', width=80, anchor='center')
+
+        # Scrollbar
+        scrollbar = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=self.history_tree.yview)
+        self.history_tree.configure(yscroll=scrollbar.set)
+
+        self.history_tree.grid(row=0, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
+        scrollbar.grid(row=0, column=1, sticky=(tk.N, tk.S))
+
+        # Bind selection
+        self.history_tree.bind('<<TreeviewSelect>>', self.on_history_select)
+
+        # Detail view
+        detail_frame = ttk.LabelFrame(tab, text="Transcription Text", padding="10")
+        detail_frame.grid(row=2, column=0, sticky=(tk.W, tk.E, tk.N, tk.S), pady=(10, 0))
+        detail_frame.columnconfigure(0, weight=1)
+        detail_frame.rowconfigure(1, weight=1)
+
+        # Detail stats
+        self.history_stats_var = tk.StringVar(value="Select an entry to view details")
+        ttk.Label(detail_frame, textvariable=self.history_stats_var, font=('Helvetica', 9)).grid(
+            row=0, column=0, sticky=tk.W, pady=(0, 5)
+        )
+
+        # Detail text
+        self.history_text = scrolledtext.ScrolledText(
+            detail_frame,
+            wrap=tk.WORD,
+            height=8,
+            font=('Helvetica', 10),
+            state=tk.DISABLED
+        )
+        self.history_text.grid(row=1, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
+
+        # Copy from history button
+        self.history_copy_btn = ttk.Button(
+            detail_frame,
+            text="📋 Copy Text",
+            command=self.copy_from_history,
+            state=tk.DISABLED
+        )
+        self.history_copy_btn.grid(row=2, column=0, pady=(5, 0))
+
+        # Populate history
+        self.refresh_history_tab()
+
+    def refresh_history_tab(self):
+        """Refresh the history treeview"""
+        # Clear existing items
+        for item in self.history_tree.get_children():
+            self.history_tree.delete(item)
+
+        # Add history entries
+        for entry in self.history:
+            timestamp = datetime.fromisoformat(entry['timestamp']).strftime('%Y-%m-%d %H:%M')
+            self.history_tree.insert('', 'end', values=(
+                timestamp,
+                entry['filename'],
+                f"{entry['audio_duration_minutes']:.1f}",
+                f"{entry['transcription_time_minutes']:.1f}",
+                entry['word_count'],
+                entry['model_size']
+            ))
+
+    def on_history_select(self, event):
+        """Handle history item selection"""
+        selection = self.history_tree.selection()
+        if not selection:
+            return
+
+        # Get index of selected item
+        item = selection[0]
+        index = self.history_tree.index(item)
+
+        if index < len(self.history):
+            entry = self.history[index]
+
+            # Update stats
+            stats = (
+                f"File: {entry['filename']} | "
+                f"Audio: {entry['audio_duration_minutes']:.1f} min | "
+                f"Transcription: {entry['transcription_time_minutes']:.1f} min | "
+                f"Words: {entry['word_count']} | "
+                f"Characters: {entry['char_count']} | "
+                f"Model: {entry['model_size']}"
+            )
+            self.history_stats_var.set(stats)
+
+            # Update text
+            self.history_text.config(state=tk.NORMAL)
+            self.history_text.delete(1.0, tk.END)
+            self.history_text.insert(1.0, entry['text'])
+            self.history_text.config(state=tk.DISABLED)
+
+            self.history_copy_btn.config(state=tk.NORMAL)
+
+    def copy_from_history(self):
+        """Copy selected history text to clipboard"""
+        text = self.history_text.get(1.0, tk.END).strip()
+        if text:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+            messagebox.showinfo("Copied", "Text copied to clipboard!")
+
+    def clear_history(self):
+        """Clear all history"""
+        if messagebox.askyesno("Clear History", "Are you sure you want to clear all history?"):
+            self.history = []
+            self.save_history()
+            self.refresh_history_tab()
+            self.history_stats_var.set("Select an entry to view details")
+            self.history_text.config(state=tk.NORMAL)
+            self.history_text.delete(1.0, tk.END)
+            self.history_text.config(state=tk.DISABLED)
+            self.history_copy_btn.config(state=tk.DISABLED)
+
+    def apply_settings(self):
+        """Apply loaded settings to UI"""
+        self.model_var.set(self.settings.get("model_size", "medium"))
+        self.lang_var.set(self.settings.get("language", "auto"))
 
     def select_file(self):
+        initial_dir = self.settings.get("last_directory", str(Path.home()))
         filename = filedialog.askopenfilename(
             title="Select Audio File",
+            initialdir=initial_dir,
             filetypes=[
                 ("Audio Files", "*.mp3 *.wav *.m4a *.ogg *.flac *.aac *.wma *.mp4 *.avi *.mkv"),
                 ("All Files", "*.*")
@@ -170,6 +436,10 @@ class TranscriptionApp:
             self.selected_file = filename
             self.file_label.config(text=os.path.basename(filename))
             self.transcribe_btn.config(state=tk.NORMAL)
+
+            # Save directory
+            self.settings["last_directory"] = str(Path(filename).parent)
+            self.save_settings()
 
     def start_transcription(self):
         if not self.selected_file:
@@ -185,6 +455,7 @@ class TranscriptionApp:
         self.result_text.delete(1.0, tk.END)
         self.copy_btn.config(state=tk.DISABLED)
         self.save_btn.config(state=tk.DISABLED)
+        self.stats_var.set("")
 
         thread = threading.Thread(target=self.transcribe)
         thread.daemon = True
@@ -195,16 +466,18 @@ class TranscriptionApp:
             model_size = self.model_var.get()
             language = self.lang_var.get() if self.lang_var.get() != "auto" else None
 
+            # Start timer
+            self.transcription_start_time = time.time()
+
             # Update progress
             self.progress_var.set(f"Loading Whisper {model_size} model...")
             self.progress_bar.start()
 
             # Load model with faster-whisper (uses CTranslate2 for speed)
-            # device="cpu" works on all Macs, "cuda" for NVIDIA GPUs
             self.model = WhisperModel(model_size, device="cpu", compute_type="int8")
 
             # Update progress
-            self.progress_var.set("Transcribing audio... This may take a few minutes.")
+            self.progress_var.set("Transcribing audio...")
 
             # Transcribe
             segments, info = self.model.transcribe(
@@ -213,11 +486,17 @@ class TranscriptionApp:
                 beam_size=5
             )
 
+            # Get audio duration
+            self.audio_duration = info.duration
+
             # Collect all segments
             full_text = " ".join([segment.text for segment in segments])
 
+            # Calculate transcription time
+            transcription_time = time.time() - self.transcription_start_time
+
             # Display results
-            self.root.after(0, self.display_result, full_text)
+            self.root.after(0, self.display_result, full_text, transcription_time, model_size, language or "auto")
 
         except Exception as e:
             error_msg = f"Error: {str(e)}"
@@ -225,12 +504,39 @@ class TranscriptionApp:
         finally:
             self.root.after(0, self.transcription_complete)
 
-    def display_result(self, text):
+    def display_result(self, text, transcription_time, model_size, language):
         self.result_text.delete(1.0, tk.END)
         self.result_text.insert(1.0, text)
         self.copy_btn.config(state=tk.NORMAL)
         self.save_btn.config(state=tk.NORMAL)
-        self.progress_var.set("Transcription complete!")
+
+        # Update stats
+        word_count = len(text.split())
+        char_count = len(text)
+        audio_min = self.audio_duration / 60
+        trans_min = transcription_time / 60
+
+        stats = (
+            f"Audio: {audio_min:.1f} min | "
+            f"Transcription time: {trans_min:.1f} min | "
+            f"Words: {word_count} | "
+            f"Characters: {char_count}"
+        )
+        self.stats_var.set(stats)
+
+        self.progress_var.set(
+            f"Transcription complete! Processed {audio_min:.1f} min of audio in {trans_min:.1f} min"
+        )
+
+        # Add to history
+        self.add_to_history(
+            os.path.basename(self.selected_file),
+            text,
+            self.audio_duration,
+            transcription_time,
+            model_size,
+            language
+        )
 
     def show_error(self, error_msg):
         self.progress_var.set(error_msg)
