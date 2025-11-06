@@ -28,7 +28,7 @@ TransVoiceToText uses OpenAI's Whisper AI to transcribe audio files completely o
 
 ```bash
 # Clone the repository
-git clone https://github.com/yourusername/transvoicetotext
+git clone https://github.com/ypapax/transvoicetotext
 cd transvoicetotext
 
 # Install (automatically sets up virtualenv and dependencies)
@@ -56,7 +56,7 @@ brew install python@3.12
 
 3. **Clone and run**:
 ```bash
-git clone https://github.com/yourusername/transvoicetotext
+git clone https://github.com/ypapax/transvoicetotext
 cd transvoicetotext
 python3.12 -m venv venv
 source venv/bin/activate
@@ -197,7 +197,7 @@ Contributions welcome! Please feel free to submit a Pull Request.
 
 ## 📧 Support
 
-Having issues? [Open an issue](https://github.com/yourusername/transvoicetotext/issues) on GitHub.
+Having issues? [Open an issue](https://github.com/ypapax/transvoicetotext/issues) on GitHub.
 
 ---
 

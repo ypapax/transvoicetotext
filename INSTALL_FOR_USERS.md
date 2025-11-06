@@ -78,4 +78,4 @@ brew install ffmpeg
 
 ## Support
 
-For issues or questions, contact: [your-email@example.com]
+For issues or questions, [open an issue](https://github.com/ypapax/transvoicetotext/issues) on GitHub.
