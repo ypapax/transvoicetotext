@@ -58,7 +58,8 @@ class TranscriptionApp:
             "model_size": "medium",
             "language": "auto",
             "last_directory": str(Path.home()),
-            "skip_silence": True
+            "skip_silence": True,
+            "last_file": None
         }
 
     def save_settings(self):
@@ -67,7 +68,8 @@ class TranscriptionApp:
             "model_size": self.model_var.get(),
             "language": self.lang_var.get(),
             "last_directory": self.settings.get("last_directory", str(Path.home())),
-            "skip_silence": self.skip_silence_var.get()
+            "skip_silence": self.skip_silence_var.get(),
+            "last_file": self.selected_file
         }
         with open(self.config_file, 'w') as f:
             json.dump(self.settings, f, indent=2)
@@ -472,6 +474,13 @@ class TranscriptionApp:
         self.lang_var.set(self.settings.get("language", "auto"))
         self.skip_silence_var.set(self.settings.get("skip_silence", True))
 
+        # Restore last selected file if it exists
+        last_file = self.settings.get("last_file")
+        if last_file and os.path.exists(last_file):
+            self.selected_file = last_file
+            self.file_label.config(text=f"📁 {os.path.basename(last_file)}")
+            self.transcribe_btn.config(state=tk.NORMAL)
+
     def select_file(self):
         initial_dir = self.settings.get("last_directory", str(Path.home()))
         filename = filedialog.askopenfilename(
@@ -484,10 +493,10 @@ class TranscriptionApp:
         )
         if filename:
             self.selected_file = filename
-            self.file_label.config(text=os.path.basename(filename))
+            self.file_label.config(text=f"📁 {os.path.basename(filename)}")
             self.transcribe_btn.config(state=tk.NORMAL)
 
-            # Save directory
+            # Save directory and file
             self.settings["last_directory"] = str(Path(filename).parent)
             self.save_settings()
 
