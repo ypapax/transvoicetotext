@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-TransVoice - Offline Voice Transcription
+TransVoiceToText - Offline Voice Transcription
 Fast, private voice-to-text using OpenAI's Whisper
 """
 
@@ -18,11 +18,11 @@ from pathlib import Path
 class TranscriptionApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("TransVoice - Offline Voice Transcription")
+        self.root.title("TransVoiceToText - Offline Voice Transcription")
         self.root.geometry("900x700")
 
         # Paths
-        self.config_dir = Path.home() / ".transvoice"
+        self.config_dir = Path.home() / ".transvoicetotext"
         self.config_dir.mkdir(exist_ok=True)
         self.config_file = self.config_dir / "settings.json"
         self.history_file = self.config_dir / "history.json"
