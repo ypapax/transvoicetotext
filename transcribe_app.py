@@ -573,13 +573,23 @@ class TranscriptionApp:
             self.progress_thread.daemon = True
             self.progress_thread.start()
 
-            # Collect all segments (reuse the existing generator)
-            full_text = " ".join([segment.text for segment in segments_probe])
+            # Collect segments and display in real-time
+            full_text_parts = []
+            for segment in segments_probe:
+                segment_text = segment.text
+                full_text_parts.append(segment_text)
+
+                # Update UI with new segment in real-time
+                full_text_so_far = " ".join(full_text_parts)
+                self.root.after(0, self.update_transcription_text, full_text_so_far)
+
+            # Final text
+            full_text = " ".join(full_text_parts)
 
             # Calculate transcription time
             transcription_time = time.time() - self.transcription_start_time
 
-            # Display results
+            # Display final results
             self.root.after(0, self.display_result, full_text, transcription_time, model_size, language or "auto")
 
         except Exception as e:
@@ -587,6 +597,22 @@ class TranscriptionApp:
             self.root.after(0, self.show_error, error_msg)
         finally:
             self.root.after(0, self.transcription_complete)
+
+    def update_transcription_text(self, text):
+        """Update transcription text in real-time as segments arrive"""
+        self.result_text.delete(1.0, tk.END)
+        self.result_text.insert(1.0, text)
+        # Auto-scroll to the end to show latest transcribed text
+        self.result_text.see(tk.END)
+
+        # Update live stats
+        word_count = len(text.split())
+        char_count = len(text)
+        elapsed = time.time() - self.transcription_start_time
+        elapsed_min = elapsed / 60
+
+        stats = f"Transcribing... Words: {word_count} | Characters: {char_count} | Elapsed: {elapsed_min:.1f} min"
+        self.stats_var.set(stats)
 
     def display_result(self, text, transcription_time, model_size, language):
         self.result_text.delete(1.0, tk.END)
