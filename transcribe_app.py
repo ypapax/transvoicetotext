@@ -27,6 +27,9 @@ class TranscriptionApp:
         self.config_file = self.config_dir / "settings.json"
         self.history_file = self.config_dir / "history.json"
 
+        # Migrate old data if exists
+        self.migrate_old_data()
+
         # Supported languages by Whisper
         self.languages = {
             "Auto-detect": "auto",
@@ -69,6 +72,32 @@ class TranscriptionApp:
 
         # Apply saved settings
         self.apply_settings()
+
+    def migrate_old_data(self):
+        """Migrate data from old .voice_transcription directory if it exists"""
+        old_config_dir = Path.home() / ".voice_transcription"
+        if not old_config_dir.exists():
+            return
+
+        # Migrate history if not already in new location
+        old_history = old_config_dir / "history.json"
+        if old_history.exists() and not self.history_file.exists():
+            try:
+                import shutil
+                shutil.copy2(old_history, self.history_file)
+                print(f"Migrated history from {old_history}")
+            except Exception as e:
+                print(f"Failed to migrate history: {e}")
+
+        # Migrate settings if not already in new location
+        old_settings = old_config_dir / "settings.json"
+        if old_settings.exists() and not self.config_file.exists():
+            try:
+                import shutil
+                shutil.copy2(old_settings, self.config_file)
+                print(f"Migrated settings from {old_settings}")
+            except Exception as e:
+                print(f"Failed to migrate settings: {e}")
 
     def load_settings(self):
         """Load saved settings from file"""
