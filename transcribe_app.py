@@ -57,7 +57,8 @@ class TranscriptionApp:
         return {
             "model_size": "medium",
             "language": "auto",
-            "last_directory": str(Path.home())
+            "last_directory": str(Path.home()),
+            "skip_silence": True
         }
 
     def save_settings(self):
@@ -65,7 +66,8 @@ class TranscriptionApp:
         self.settings = {
             "model_size": self.model_var.get(),
             "language": self.lang_var.get(),
-            "last_directory": self.settings.get("last_directory", str(Path.home()))
+            "last_directory": self.settings.get("last_directory", str(Path.home())),
+            "skip_silence": self.skip_silence_var.get()
         }
         with open(self.config_file, 'w') as f:
             json.dump(self.settings, f, indent=2)
@@ -219,6 +221,16 @@ class TranscriptionApp:
         )
         lang_combo.grid(row=1, column=1, sticky=tk.W, padx=5, pady=(5, 0))
         lang_combo.bind('<<ComboboxSelected>>', lambda e: self.save_settings())
+
+        # Skip silence option
+        self.skip_silence_var = tk.BooleanVar(value=True)
+        skip_silence_check = ttk.Checkbutton(
+            settings_frame,
+            text="Skip silent parts (faster transcription)",
+            variable=self.skip_silence_var,
+            command=self.save_settings
+        )
+        skip_silence_check.grid(row=2, column=0, columnspan=2, sticky=tk.W, padx=5, pady=(5, 0))
 
         # Action buttons
         button_frame = ttk.Frame(tab)
@@ -458,6 +470,7 @@ class TranscriptionApp:
         """Apply loaded settings to UI"""
         self.model_var.set(self.settings.get("model_size", "medium"))
         self.lang_var.set(self.settings.get("language", "auto"))
+        self.skip_silence_var.set(self.settings.get("skip_silence", True))
 
     def select_file(self):
         initial_dir = self.settings.get("last_directory", str(Path.home()))
@@ -532,11 +545,18 @@ class TranscriptionApp:
             self.model = WhisperModel(model_size, device="cpu", compute_type="int8")
 
             # Get audio info first to estimate time
-            self.progress_var.set("Analyzing audio file...")
+            skip_silence = self.skip_silence_var.get()
+            if skip_silence:
+                self.progress_var.set("Analyzing audio and detecting speech...")
+            else:
+                self.progress_var.set("Analyzing audio file...")
+
             segments_probe, info = self.model.transcribe(
                 self.selected_file,
                 language=language,
-                beam_size=5
+                beam_size=5,
+                vad_filter=skip_silence,
+                vad_parameters=dict(min_silence_duration_ms=500) if skip_silence else None
             )
 
             # Get audio duration
