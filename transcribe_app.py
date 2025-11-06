@@ -605,6 +605,11 @@ class TranscriptionApp:
         # Auto-scroll to the end to show latest transcribed text
         self.result_text.see(tk.END)
 
+        # Enable copy and save buttons as soon as we have text
+        if text.strip():
+            self.copy_btn.config(state=tk.NORMAL)
+            self.save_btn.config(state=tk.NORMAL)
+
         # Update live stats
         word_count = len(text.split())
         char_count = len(text)
@@ -669,17 +674,30 @@ class TranscriptionApp:
         if not text:
             return
 
+        # Suggest filename with indicator if transcription is still in progress
+        if self.is_transcribing:
+            base_name = f"{Path(self.selected_file).stem}_partial_transcription.txt"
+        else:
+            base_name = f"{Path(self.selected_file).stem}_transcription.txt"
+
         filename = filedialog.asksaveasfilename(
             defaultextension=".txt",
             filetypes=[("Text Files", "*.txt"), ("All Files", "*.*")],
-            initialfile=f"{Path(self.selected_file).stem}_transcription.txt"
+            initialfile=base_name
         )
 
         if filename:
             try:
                 with open(filename, 'w', encoding='utf-8') as f:
+                    # Add header if saving partial transcription
+                    if self.is_transcribing:
+                        f.write(f"[Partial transcription - In progress]\n\n")
                     f.write(text)
-                messagebox.showinfo("Saved", f"Transcription saved to {os.path.basename(filename)}")
+
+                if self.is_transcribing:
+                    messagebox.showinfo("Saved", f"Partial transcription saved to {os.path.basename(filename)}\n\nTranscription is still in progress.")
+                else:
+                    messagebox.showinfo("Saved", f"Transcription saved to {os.path.basename(filename)}")
             except Exception as e:
                 messagebox.showerror("Save Error", f"Failed to save file: {str(e)}")
 
