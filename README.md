@@ -125,7 +125,6 @@ The first time you transcribe with a model, it will download (~75MB-3GB dependin
 ### Smart Features
 - Remembers last selected file between sessions
 - Persistent settings (model, language, preferences)
-- Searchable language dropdown with autocomplete
 - Auto-scroll to show latest transcribed text
 
 ## 🌍 Supported Languages
@@ -133,8 +132,6 @@ The first time you transcribe with a model, it will download (~75MB-3GB dependin
 **50+ languages** with auto-detection:
 
 Afrikaans, Arabic, Armenian, Azerbaijani, Belarusian, Bosnian, Bulgarian, Catalan, Chinese, Croatian, Czech, Danish, Dutch, **English**, Estonian, Finnish, **French**, Galician, **German**, Greek, Hebrew, Hindi, Hungarian, Icelandic, Indonesian, Italian, **Japanese**, Kannada, Kazakh, **Korean**, Latvian, Lithuanian, Macedonian, Malay, Marathi, Maori, Nepali, Norwegian, Persian, Polish, **Portuguese**, Romanian, **Russian**, Serbian, Slovak, Slovenian, **Spanish**, Swahili, Swedish, Tagalog, Tamil, Thai, Turkish, Ukrainian, Urdu, Vietnamese, Welsh
-
-**Type to search** - the language dropdown filters as you type!
 
 ## 💡 Use Cases
 

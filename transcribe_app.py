@@ -268,18 +268,18 @@ class TranscriptionApp:
         model_combo.grid(row=0, column=1, sticky=tk.W, padx=5)
         model_combo.bind('<<ComboboxSelected>>', lambda e: self.save_settings())
 
-        # Language selection with search
+        # Language selection
         ttk.Label(settings_frame, text="Language:").grid(row=1, column=0, sticky=tk.W, padx=5, pady=(5, 0))
         self.lang_var = tk.StringVar(value="Auto-detect")
         self.lang_combo = ttk.Combobox(
             settings_frame,
             textvariable=self.lang_var,
             values=self.language_names,
+            state="readonly",
             width=40
         )
         self.lang_combo.grid(row=1, column=1, sticky=tk.W, padx=5, pady=(5, 0))
         self.lang_combo.bind('<<ComboboxSelected>>', lambda e: self.save_settings())
-        self.lang_combo.bind('<KeyRelease>', self.filter_languages)
 
         # Skip silence option
         self.skip_silence_var = tk.BooleanVar(value=True)
@@ -567,15 +567,6 @@ class TranscriptionApp:
             self.history_text.config(state=tk.DISABLED)
             self.history_copy_btn.config(state=tk.DISABLED)
             self.history_save_btn.config(state=tk.DISABLED)
-
-    def filter_languages(self, event):
-        """Filter language dropdown based on typed text"""
-        typed = self.lang_var.get().lower()
-        if typed == '':
-            self.lang_combo['values'] = self.language_names
-        else:
-            filtered = [lang for lang in self.language_names if typed in lang.lower()]
-            self.lang_combo['values'] = filtered
 
     def apply_settings(self):
         """Apply loaded settings to UI"""
