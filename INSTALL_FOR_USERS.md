@@ -39,10 +39,9 @@ make run
 The first time you select a model size:
 - The app will download the AI model (one-time)
 - Download size depends on model:
-  - Tiny: ~40MB
   - Base: ~75MB
-  - Small: ~150MB (recommended)
-  - Medium: ~1.5GB
+  - Small: ~150MB
+  - Medium: ~1.5GB (recommended, default)
   - Large: ~3GB
 
 After download, the app works **completely offline**.
@@ -72,7 +71,7 @@ brew install ffmpeg
 
 ### Slow Performance
 
-- Try a smaller model (Tiny or Base)
+- Try a smaller model (Base or Small)
 - Close other applications
 - Ensure you have enough free RAM
 

@@ -261,7 +261,7 @@ class TranscriptionApp:
         model_combo = ttk.Combobox(
             settings_frame,
             textvariable=self.model_var,
-            values=["tiny", "base", "small", "medium", "large"],
+            values=["base", "small", "medium", "large"],
             state="readonly",
             width=40
         )
