@@ -547,9 +547,9 @@ class TranscriptionApp:
             # Get audio info first to estimate time
             skip_silence = self.skip_silence_var.get()
             if skip_silence:
-                self.progress_var.set("Analyzing audio and detecting speech...")
+                self.progress_var.set("Analyzing audio and detecting speech (this may take 1-2 minutes)...")
             else:
-                self.progress_var.set("Analyzing audio file...")
+                self.progress_var.set("Analyzing audio file (this may take 1-2 minutes)...")
 
             segments_probe, info = self.model.transcribe(
                 self.selected_file,
@@ -572,6 +572,9 @@ class TranscriptionApp:
             self.progress_thread = threading.Thread(target=self.update_progress)
             self.progress_thread.daemon = True
             self.progress_thread.start()
+
+            # Notify user that text will start appearing
+            self.root.after(0, self.progress_var.set, "Starting transcription - text will appear shortly...")
 
             # Collect segments and display in real-time
             full_text_parts = []
