@@ -731,12 +731,17 @@ class TranscriptionApp:
             # Calculate transcription time
             transcription_time = time.time() - self.transcription_start_time
 
+            # Stop progress thread before displaying final results
+            self.is_transcribing = False
+            time.sleep(0.1)  # Give progress thread time to stop
+
             # Display final results
             self.root.after(0, self.display_result, full_text, transcription_time, model_size, language or "auto")
 
         except Exception as e:
             error_msg = f"Error: {str(e)}"
             self.is_analyzing = False  # Stop analysis progress if error
+            self.is_transcribing = False  # Stop progress thread
             self.root.after(0, self.show_error, error_msg)
         finally:
             self.root.after(0, self.transcription_complete)
