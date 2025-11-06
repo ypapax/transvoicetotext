@@ -62,7 +62,7 @@ class TranscriptionApp:
 
         # Model selection
         ttk.Label(settings_frame, text="Model Size:").grid(row=0, column=0, sticky=tk.W, padx=5)
-        self.model_var = tk.StringVar(value="base")
+        self.model_var = tk.StringVar(value="medium")
         model_combo = ttk.Combobox(
             settings_frame,
             textvariable=self.model_var,
@@ -76,11 +76,11 @@ class TranscriptionApp:
         model_descriptions = {
             "tiny": "Tiny (~40MB) - Fastest, lowest accuracy",
             "base": "Base (~75MB) - Fast, good for English",
-            "small": "Small (~150MB) - Good accuracy, recommended",
-            "medium": "Medium (~1.5GB) - High accuracy",
-            "large": "Large (~3GB) - Best accuracy, slowest"
+            "small": "Small (~150MB) - Good accuracy",
+            "medium": "Medium (~1.5GB) - Best for Russian (RECOMMENDED)",
+            "large": "Large (~3GB) - May not improve accuracy"
         }
-        model_combo.set("small")
+        model_combo.set("medium")
 
         # Language selection
         ttk.Label(settings_frame, text="Language:").grid(row=1, column=0, sticky=tk.W, padx=5, pady=(5, 0))
