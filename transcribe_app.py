@@ -33,6 +33,8 @@ class TranscriptionApp:
         self.is_transcribing = False
         self.transcription_start_time = None
         self.audio_duration = 0
+        self.estimated_time = None
+        self.progress_thread = None
 
         # Load settings
         self.settings = self.load_settings()
@@ -101,6 +103,41 @@ class TranscriptionApp:
         self.history = self.history[:100]
         self.save_history()
         self.refresh_history_tab()
+
+    def estimate_transcription_time(self, audio_duration, model_size):
+        """Estimate transcription time based on history"""
+        if not self.history:
+            return None
+
+        # Find similar transcriptions with same model
+        similar = [
+            h for h in self.history
+            if h['model_size'] == model_size
+        ]
+
+        if not similar:
+            # Try any model if no exact match
+            similar = self.history
+
+        if not similar:
+            return None
+
+        # Calculate average ratio of transcription_time / audio_duration
+        ratios = []
+        for h in similar:
+            audio_min = h['audio_duration_minutes']
+            trans_min = h['transcription_time_minutes']
+            if audio_min > 0:
+                ratios.append(trans_min / audio_min)
+
+        if not ratios:
+            return None
+
+        # Use average ratio to estimate
+        avg_ratio = sum(ratios) / len(ratios)
+        estimated_minutes = (audio_duration / 60) * avg_ratio
+
+        return estimated_minutes * 60  # Return in seconds
 
     def setup_ui(self):
         # Main container with padding
@@ -200,7 +237,7 @@ class TranscriptionApp:
         self.progress_label = ttk.Label(tab, textvariable=self.progress_var)
         self.progress_label.grid(row=3, column=0, sticky=tk.W, pady=(0, 5))
 
-        self.progress_bar = ttk.Progressbar(tab, mode='indeterminate')
+        self.progress_bar = ttk.Progressbar(tab, mode='determinate', maximum=100)
         self.progress_bar.grid(row=4, column=0, sticky=(tk.W, tk.E), pady=(0, 10))
 
         # Results frame
@@ -441,6 +478,27 @@ class TranscriptionApp:
             self.settings["last_directory"] = str(Path(filename).parent)
             self.save_settings()
 
+    def update_progress(self):
+        """Update progress bar and estimate remaining time"""
+        while self.is_transcribing:
+            elapsed = time.time() - self.transcription_start_time
+
+            if self.estimated_time and self.estimated_time > 0:
+                progress = min((elapsed / self.estimated_time) * 100, 99)
+                remaining = max(0, self.estimated_time - elapsed)
+                remaining_min = remaining / 60
+
+                self.root.after(0, self.progress_bar.config, {'value': progress})
+                self.root.after(0, self.progress_var.set,
+                    f"Transcribing... {progress:.0f}% - estimated {remaining_min:.1f} min remaining")
+            else:
+                # No estimate available, show elapsed time
+                elapsed_min = elapsed / 60
+                self.root.after(0, self.progress_var.set,
+                    f"Transcribing... {elapsed_min:.1f} min elapsed")
+
+            time.sleep(0.5)
+
     def start_transcription(self):
         if not self.selected_file:
             messagebox.showwarning("No File", "Please select an audio file first.")
@@ -456,6 +514,7 @@ class TranscriptionApp:
         self.copy_btn.config(state=tk.DISABLED)
         self.save_btn.config(state=tk.DISABLED)
         self.stats_var.set("")
+        self.progress_bar['value'] = 0
 
         thread = threading.Thread(target=self.transcribe)
         thread.daemon = True
@@ -466,21 +525,15 @@ class TranscriptionApp:
             model_size = self.model_var.get()
             language = self.lang_var.get() if self.lang_var.get() != "auto" else None
 
-            # Start timer
-            self.transcription_start_time = time.time()
-
             # Update progress
             self.progress_var.set(f"Loading Whisper {model_size} model...")
-            self.progress_bar.start()
 
             # Load model with faster-whisper (uses CTranslate2 for speed)
             self.model = WhisperModel(model_size, device="cpu", compute_type="int8")
 
-            # Update progress
-            self.progress_var.set("Transcribing audio...")
-
-            # Transcribe
-            segments, info = self.model.transcribe(
+            # Get audio info first to estimate time
+            self.progress_var.set("Analyzing audio file...")
+            segments_probe, info = self.model.transcribe(
                 self.selected_file,
                 language=language,
                 beam_size=5
@@ -489,8 +542,19 @@ class TranscriptionApp:
             # Get audio duration
             self.audio_duration = info.duration
 
-            # Collect all segments
-            full_text = " ".join([segment.text for segment in segments])
+            # Estimate transcription time based on history
+            self.estimated_time = self.estimate_transcription_time(self.audio_duration, model_size)
+
+            # Start timer after we have estimate
+            self.transcription_start_time = time.time()
+
+            # Start progress tracking thread
+            self.progress_thread = threading.Thread(target=self.update_progress)
+            self.progress_thread.daemon = True
+            self.progress_thread.start()
+
+            # Collect all segments (reuse the existing generator)
+            full_text = " ".join([segment.text for segment in segments_probe])
 
             # Calculate transcription time
             transcription_time = time.time() - self.transcription_start_time
@@ -540,11 +604,12 @@ class TranscriptionApp:
 
     def show_error(self, error_msg):
         self.progress_var.set(error_msg)
+        self.progress_bar['value'] = 0
         messagebox.showerror("Transcription Error", error_msg)
 
     def transcription_complete(self):
-        self.progress_bar.stop()
         self.is_transcribing = False
+        self.progress_bar['value'] = 100
         self.transcribe_btn.config(state=tk.NORMAL)
 
     def copy_to_clipboard(self):
