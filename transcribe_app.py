@@ -37,6 +37,7 @@ class TranscriptionApp:
         self.progress_thread = None
         self.is_analyzing = False
         self.analysis_start_time = None
+        self.selected_history_entry = None
 
         # Load settings
         self.settings = self.load_settings()
@@ -388,14 +389,27 @@ class TranscriptionApp:
         )
         self.history_text.grid(row=1, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
 
+        # Buttons frame for history actions
+        history_buttons_frame = ttk.Frame(detail_frame)
+        history_buttons_frame.grid(row=2, column=0, pady=(5, 0))
+
         # Copy from history button
         self.history_copy_btn = ttk.Button(
-            detail_frame,
+            history_buttons_frame,
             text="📋 Copy Text",
             command=self.copy_from_history,
             state=tk.DISABLED
         )
-        self.history_copy_btn.grid(row=2, column=0, pady=(5, 0))
+        self.history_copy_btn.pack(side=tk.LEFT, padx=(0, 5))
+
+        # Save from history button
+        self.history_save_btn = ttk.Button(
+            history_buttons_frame,
+            text="💾 Save to File",
+            command=self.save_from_history,
+            state=tk.DISABLED
+        )
+        self.history_save_btn.pack(side=tk.LEFT)
 
         # Populate history
         self.refresh_history_tab()
@@ -430,6 +444,7 @@ class TranscriptionApp:
 
         if index < len(self.history):
             entry = self.history[index]
+            self.selected_history_entry = entry
 
             # Update stats
             stats = (
@@ -448,7 +463,9 @@ class TranscriptionApp:
             self.history_text.insert(1.0, entry['text'])
             self.history_text.config(state=tk.DISABLED)
 
+            # Enable both buttons
             self.history_copy_btn.config(state=tk.NORMAL)
+            self.history_save_btn.config(state=tk.NORMAL)
 
     def copy_from_history(self):
         """Copy selected history text to clipboard"""
@@ -458,10 +475,36 @@ class TranscriptionApp:
             self.root.clipboard_append(text)
             messagebox.showinfo("Copied", "Text copied to clipboard!")
 
+    def save_from_history(self):
+        """Save selected history text to file"""
+        text = self.history_text.get(1.0, tk.END).strip()
+        if not text or not self.selected_history_entry:
+            return
+
+        # Use original filename without extension as base
+        original_filename = self.selected_history_entry['filename']
+        base_name = Path(original_filename).stem
+        suggested_name = f"{base_name}_transcription.txt"
+
+        filename = filedialog.asksaveasfilename(
+            defaultextension=".txt",
+            filetypes=[("Text Files", "*.txt"), ("All Files", "*.*")],
+            initialfile=suggested_name
+        )
+
+        if filename:
+            try:
+                with open(filename, 'w', encoding='utf-8') as f:
+                    f.write(text)
+                messagebox.showinfo("Saved", f"Transcription saved to {os.path.basename(filename)}")
+            except Exception as e:
+                messagebox.showerror("Save Error", f"Failed to save file: {str(e)}")
+
     def clear_history(self):
         """Clear all history"""
         if messagebox.askyesno("Clear History", "Are you sure you want to clear all history?"):
             self.history = []
+            self.selected_history_entry = None
             self.save_history()
             self.refresh_history_tab()
             self.history_stats_var.set("Select an entry to view details")
@@ -469,6 +512,7 @@ class TranscriptionApp:
             self.history_text.delete(1.0, tk.END)
             self.history_text.config(state=tk.DISABLED)
             self.history_copy_btn.config(state=tk.DISABLED)
+            self.history_save_btn.config(state=tk.DISABLED)
 
     def apply_settings(self):
         """Apply loaded settings to UI"""
