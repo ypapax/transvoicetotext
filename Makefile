@@ -1,4 +1,4 @@
-.PHONY: install run clean build package help
+.PHONY: install run rerun clean build package help
 
 # Default Python (use 3.12 for better compatibility)
 PYTHON := python3.12
@@ -13,6 +13,7 @@ help:
 	@echo ""
 	@echo "Usage:"
 	@echo "  make run         - Run the application"
+	@echo "  make rerun       - Kill running app and restart"
 	@echo ""
 	@echo "Distribution:"
 	@echo "  make build       - Build standalone Mac app (.app bundle)"
@@ -39,8 +40,25 @@ check-ffmpeg:
 	}
 	@echo "✅ ffmpeg is installed"
 
+# Check if portaudio is installed (required for PyAudio)
+check-portaudio:
+	@brew list portaudio >/dev/null 2>&1 || { \
+		echo "❌ portaudio is not installed!"; \
+		echo ""; \
+		echo "Installing portaudio (required for microphone recording)..."; \
+		brew install portaudio || { \
+			echo ""; \
+			echo "⚠️  Please install Homebrew first:"; \
+			echo "   /bin/bash -c \"\$$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""; \
+			echo ""; \
+			echo "Then run 'make install' again"; \
+			exit 1; \
+		}; \
+	}
+	@echo "✅ portaudio is installed"
+
 # Create virtual environment and install dependencies
-install: check-ffmpeg
+install: check-ffmpeg check-portaudio
 	@echo "🔧 Setting up Voice Transcription App..."
 	@echo ""
 	@if [ -d "$(VENV)" ]; then \
@@ -68,6 +86,16 @@ run:
 	@echo "🚀 Starting Voice Transcription App..."
 	@echo ""
 	$(BIN)/python transcribe_app.py
+
+# Kill and restart the application
+rerun:
+	@echo "🔄 Restarting Voice Transcription App..."
+	@echo ""
+	@echo "🛑 Killing running instances..."
+	@pkill -f "transcribe_app.py" || true
+	@sleep 1
+	@echo ""
+	@$(MAKE) run
 
 # Build standalone Mac app
 build:

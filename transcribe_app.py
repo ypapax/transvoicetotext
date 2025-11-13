@@ -10,9 +10,18 @@ import threading
 import os
 import json
 import time
+import wave
+import numpy as np
 from datetime import datetime
 from faster_whisper import WhisperModel
 from pathlib import Path
+
+try:
+    import pyaudio
+    PYAUDIO_AVAILABLE = True
+except ImportError:
+    PYAUDIO_AVAILABLE = False
+    print("Warning: PyAudio not installed. Recording feature will be disabled.")
 
 
 class TranscriptionApp:
@@ -63,6 +72,16 @@ class TranscriptionApp:
         self.analysis_start_time = None
         self.selected_history_entry = None
 
+        # Recording variables
+        self.is_recording = False
+        self.recording_start_time = None
+        self.audio_stream = None
+        self.audio_frames = []
+        self.recorded_audio_data = None
+        self.recording_thread = None
+        self.transcription_buffer = []
+        self.recording_pulse_state = 0
+
         # Load settings
         self.settings = self.load_settings()
         self.history = self.load_history()
@@ -72,6 +91,9 @@ class TranscriptionApp:
 
         # Apply saved settings
         self.apply_settings()
+
+        # Bring window to front
+        self.bring_to_front()
 
     def migrate_old_data(self):
         """Migrate data from old .voice_transcription directory if it exists"""
@@ -99,6 +121,19 @@ class TranscriptionApp:
             except Exception as e:
                 print(f"Failed to migrate settings: {e}")
 
+    def bring_to_front(self):
+        """Bring application window to front on startup"""
+        try:
+            # Raise window above others
+            self.root.lift()
+            # Temporarily set as topmost, then remove to avoid staying always on top
+            self.root.attributes('-topmost', True)
+            self.root.after(100, lambda: self.root.attributes('-topmost', False))
+            # Force focus on window
+            self.root.focus_force()
+        except Exception as e:
+            print(f"Could not bring window to front: {e}")
+
     def load_settings(self):
         """Load saved settings from file"""
         if self.config_file.exists():
@@ -112,7 +147,11 @@ class TranscriptionApp:
             "language": "auto",  # Saved as code, displayed as "Auto-detect"
             "last_directory": str(Path.home()),
             "skip_silence": True,
-            "last_file": None
+            "last_file": None,
+            "record_model_size": "small",
+            "record_language": "auto",
+            "live_transcribe": True,
+            "current_tab": 0  # Default to first tab (Transcribe)
         }
 
     def save_settings(self):
@@ -121,12 +160,20 @@ class TranscriptionApp:
         lang_name = self.lang_var.get()
         lang_code = self.languages.get(lang_name, "auto")
 
+        # Convert record language name to code for saving
+        record_lang_name = self.record_lang_var.get()
+        record_lang_code = self.languages.get(record_lang_name, "auto")
+
         self.settings = {
             "model_size": self.model_var.get(),
             "language": lang_code,
             "last_directory": self.settings.get("last_directory", str(Path.home())),
             "skip_silence": self.skip_silence_var.get(),
-            "last_file": self.selected_file
+            "last_file": self.selected_file,
+            "record_model_size": self.record_model_var.get(),
+            "record_language": record_lang_code,
+            "live_transcribe": self.live_transcribe_var.get(),
+            "current_tab": self.notebook.index(self.notebook.select())
         }
         with open(self.config_file, 'w') as f:
             json.dump(self.settings, f, indent=2)
@@ -146,7 +193,7 @@ class TranscriptionApp:
         with open(self.history_file, 'w') as f:
             json.dump(self.history, f, indent=2)
 
-    def add_to_history(self, filename, text, audio_duration, transcription_time, model_size, language):
+    def add_to_history(self, filename, text, audio_duration, transcription_time, model_size, language, audio_file=None):
         """Add transcription to history"""
         entry = {
             "timestamp": datetime.now().isoformat(),
@@ -159,6 +206,10 @@ class TranscriptionApp:
             "model_size": model_size,
             "language": language
         }
+        # Add audio file path if provided (for recordings)
+        if audio_file and os.path.exists(audio_file):
+            entry["audio_file"] = audio_file
+
         self.history.insert(0, entry)  # Add to beginning
         # Keep only last 100 entries
         self.history = self.history[:100]
@@ -227,13 +278,21 @@ class TranscriptionApp:
         self.transcribe_tab = ttk.Frame(self.notebook, padding="10")
         self.notebook.add(self.transcribe_tab, text="Transcribe")
 
-        # Tab 2: History
+        # Tab 2: Record
+        self.record_tab = ttk.Frame(self.notebook, padding="10")
+        self.notebook.add(self.record_tab, text="Record")
+
+        # Tab 3: History
         self.history_tab = ttk.Frame(self.notebook, padding="10")
         self.notebook.add(self.history_tab, text="History")
 
         # Setup tabs
         self.setup_transcribe_tab()
+        self.setup_record_tab()
         self.setup_history_tab()
+
+        # Bind tab change event to save settings
+        self.notebook.bind('<<NotebookTabChanged>>', self.on_tab_changed)
 
     def setup_transcribe_tab(self):
         tab = self.transcribe_tab
@@ -360,6 +419,126 @@ class TranscriptionApp:
         )
         info_label.grid(row=6, column=0, pady=(5, 0))
 
+    def setup_record_tab(self):
+        tab = self.record_tab
+        tab.columnconfigure(0, weight=1)
+        tab.rowconfigure(4, weight=1)
+
+        # Title
+        title_frame = ttk.Frame(tab)
+        title_frame.grid(row=0, column=0, pady=(0, 20))
+        title_label = ttk.Label(
+            title_frame,
+            text="🎙️ Record & Transcribe Live",
+            font=('Helvetica', 18, 'bold')
+        )
+        title_label.grid(row=0, column=0)
+        subtitle_label = ttk.Label(
+            title_frame,
+            text="Record from microphone and see transcription appear in real-time",
+            font=('Helvetica', 10)
+        )
+        subtitle_label.grid(row=1, column=0)
+
+        # Recording status
+        self.record_status_var = tk.StringVar(value="Ready to record")
+        status_label = ttk.Label(
+            tab,
+            textvariable=self.record_status_var,
+            font=('Helvetica', 12, 'bold'),
+            foreground='#ef4444'
+        )
+        status_label.grid(row=1, column=0, pady=(0, 10))
+
+        # Settings
+        settings_frame = ttk.LabelFrame(tab, text="Recording Settings", padding="10")
+        settings_frame.grid(row=2, column=0, sticky=(tk.W, tk.E), pady=(0, 10))
+
+        # Model selection
+        ttk.Label(settings_frame, text="Model Size:").grid(row=0, column=0, sticky=tk.W, padx=5)
+        self.record_model_var = tk.StringVar(value="small")
+        record_model_combo = ttk.Combobox(
+            settings_frame,
+            textvariable=self.record_model_var,
+            values=["base", "small", "medium", "large"],
+            state="readonly",
+            width=40
+        )
+        record_model_combo.grid(row=0, column=1, sticky=tk.W, padx=5)
+        record_model_combo.bind('<<ComboboxSelected>>', lambda e: self.save_settings())
+
+        # Language selection
+        ttk.Label(settings_frame, text="Language:").grid(row=1, column=0, sticky=tk.W, padx=5, pady=(5, 0))
+        self.record_lang_var = tk.StringVar(value="Auto-detect")
+        record_lang_combo = ttk.Combobox(
+            settings_frame,
+            textvariable=self.record_lang_var,
+            values=self.language_names,
+            state="readonly",
+            width=40
+        )
+        record_lang_combo.grid(row=1, column=1, sticky=tk.W, padx=5, pady=(5, 0))
+        record_lang_combo.bind('<<ComboboxSelected>>', lambda e: self.save_settings())
+
+        # Live transcribe option
+        self.live_transcribe_var = tk.BooleanVar(value=True)
+        live_transcribe_check = ttk.Checkbutton(
+            settings_frame,
+            text="Transcribe while recording (live mode)",
+            variable=self.live_transcribe_var,
+            command=self.save_settings
+        )
+        live_transcribe_check.grid(row=2, column=0, columnspan=2, sticky=tk.W, padx=5, pady=(5, 0))
+
+        # Stats
+        self.record_stats_var = tk.StringVar(value="")
+        stats_label = ttk.Label(tab, textvariable=self.record_stats_var, font=('Helvetica', 9))
+        stats_label.grid(row=3, column=0, sticky=tk.W, pady=(0, 5))
+
+        # Results frame
+        results_frame = ttk.LabelFrame(tab, text="Live Transcription", padding="10")
+        results_frame.grid(row=4, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
+        results_frame.columnconfigure(0, weight=1)
+        results_frame.rowconfigure(1, weight=1)
+
+        # Buttons for recording control and transcription actions
+        record_buttons = ttk.Frame(results_frame)
+        record_buttons.grid(row=0, column=0, sticky=tk.W, pady=(0, 5))
+
+        # Recording control button (toggles between Start/Stop)
+        self.record_toggle_btn = ttk.Button(
+            record_buttons,
+            text="🔴 Start Recording",
+            command=self.toggle_recording
+        )
+        self.record_toggle_btn.grid(row=0, column=0, padx=(0, 5))
+
+        # Copy button
+        self.record_copy_btn = ttk.Button(
+            record_buttons,
+            text="📋 Copy to Clipboard",
+            command=self.copy_from_record,
+            state=tk.DISABLED
+        )
+        self.record_copy_btn.grid(row=0, column=1, padx=(0, 5))
+
+        self.record_save_btn = ttk.Button(
+            record_buttons,
+            text="💾 Save Recording",
+            command=self.save_recording,
+            state=tk.DISABLED
+        )
+        self.record_save_btn.grid(row=0, column=2, padx=(0, 5))
+
+        # Text area
+        self.record_text = scrolledtext.ScrolledText(
+            results_frame,
+            wrap=tk.WORD,
+            height=15,
+            font=('Helvetica', 11)
+        )
+        self.record_text.grid(row=1, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
+
     def setup_history_tab(self):
         tab = self.history_tab
         tab.columnconfigure(0, weight=1)
@@ -469,7 +648,16 @@ class TranscriptionApp:
             command=self.save_from_history,
             state=tk.DISABLED
         )
-        self.history_save_btn.pack(side=tk.LEFT)
+        self.history_save_btn.pack(side=tk.LEFT, padx=(0, 5))
+
+        # Download audio button (only shown for recordings)
+        self.history_audio_btn = ttk.Button(
+            history_buttons_frame,
+            text="🎵 Open Audio File",
+            command=self.open_audio_from_history,
+            state=tk.DISABLED
+        )
+        self.history_audio_btn.pack(side=tk.LEFT)
 
         # Populate history
         self.refresh_history_tab()
@@ -544,9 +732,15 @@ class TranscriptionApp:
             self.history_text.insert(1.0, entry['text'])
             self.history_text.config(state=tk.DISABLED)
 
-            # Enable both buttons
+            # Enable buttons
             self.history_copy_btn.config(state=tk.NORMAL)
             self.history_save_btn.config(state=tk.NORMAL)
+
+            # Enable audio button only if this entry has an audio file
+            if entry.get('audio_file') and os.path.exists(entry.get('audio_file')):
+                self.history_audio_btn.config(state=tk.NORMAL)
+            else:
+                self.history_audio_btn.config(state=tk.DISABLED)
 
     def copy_from_history(self):
         """Copy selected history text to clipboard"""
@@ -554,7 +748,8 @@ class TranscriptionApp:
         if text:
             self.root.clipboard_clear()
             self.root.clipboard_append(text)
-            messagebox.showinfo("Copied", "Text copied to clipboard!")
+            # Animate button feedback
+            self._animate_copy_button(self.history_copy_btn)
 
     def save_from_history(self):
         """Save selected history text to file"""
@@ -581,6 +776,36 @@ class TranscriptionApp:
             except Exception as e:
                 messagebox.showerror("Save Error", f"Failed to save file: {str(e)}")
 
+    def open_audio_from_history(self):
+        """Open the audio file from selected history entry"""
+        if not self.selected_history_entry:
+            return
+
+        audio_file = self.selected_history_entry.get('audio_file')
+        if not audio_file:
+            messagebox.showwarning("No Audio", "This entry does not have an associated audio file.")
+            return
+
+        if not os.path.exists(audio_file):
+            messagebox.showerror("File Not Found", f"Audio file not found:\n{audio_file}\n\nIt may have been moved or deleted.")
+            return
+
+        try:
+            # Open file with default application
+            import subprocess
+            import platform
+
+            system = platform.system()
+            if system == "Darwin":  # macOS
+                subprocess.run(['open', audio_file])
+            elif system == "Windows":
+                os.startfile(audio_file)
+            else:  # Linux
+                subprocess.run(['xdg-open', audio_file])
+
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to open audio file: {str(e)}")
+
     def clear_history(self):
         """Clear all history"""
         if messagebox.askyesno("Clear History", "Are you sure you want to clear all history?"):
@@ -594,6 +819,11 @@ class TranscriptionApp:
             self.history_text.config(state=tk.DISABLED)
             self.history_copy_btn.config(state=tk.DISABLED)
             self.history_save_btn.config(state=tk.DISABLED)
+            self.history_audio_btn.config(state=tk.DISABLED)
+
+    def on_tab_changed(self, event):
+        """Handle tab change event"""
+        self.save_settings()
 
     def apply_settings(self):
         """Apply loaded settings to UI"""
@@ -609,6 +839,24 @@ class TranscriptionApp:
             self.lang_var.set(lang_name)
 
         self.skip_silence_var.set(self.settings.get("skip_silence", True))
+
+        # Apply Record tab settings
+        self.record_model_var.set(self.settings.get("record_model_size", "small"))
+
+        saved_record_lang = self.settings.get("record_language", "auto")
+        if saved_record_lang == "auto":
+            self.record_lang_var.set("Auto-detect")
+        else:
+            # Find language name from code
+            record_lang_name = next((name for name, code in self.languages.items() if code == saved_record_lang), "Auto-detect")
+            self.record_lang_var.set(record_lang_name)
+
+        self.live_transcribe_var.set(self.settings.get("live_transcribe", True))
+
+        # Restore last selected tab
+        current_tab = self.settings.get("current_tab", 0)
+        if 0 <= current_tab < self.notebook.index("end"):
+            self.notebook.select(current_tab)
 
         # Restore last selected file if it exists
         last_file = self.settings.get("last_file")
@@ -865,7 +1113,25 @@ class TranscriptionApp:
         text = self.result_text.get(1.0, tk.END).strip()
         self.root.clipboard_clear()
         self.root.clipboard_append(text)
-        messagebox.showinfo("Copied", "Text copied to clipboard!")
+        # Animate button feedback
+        self._animate_copy_button(self.copy_btn)
+
+    def copy_from_record(self):
+        """Copy recording transcription to clipboard"""
+        text = self.record_text.get(1.0, tk.END).strip()
+        if text:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+            # Animate button feedback
+            self._animate_copy_button(self.record_copy_btn)
+
+    def _animate_copy_button(self, button):
+        """Animate button to show copy action completed"""
+        original_text = button.cget("text")
+        # Change to checkmark
+        button.config(text="✅ Copied!")
+        # Reset after 1.5 seconds
+        self.root.after(1500, lambda: button.config(text=original_text))
 
     def save_to_file(self):
         text = self.result_text.get(1.0, tk.END).strip()
@@ -898,6 +1164,402 @@ class TranscriptionApp:
                     messagebox.showinfo("Saved", f"Transcription saved to {os.path.basename(filename)}")
             except Exception as e:
                 messagebox.showerror("Save Error", f"Failed to save file: {str(e)}")
+
+    # Recording methods
+    def toggle_recording(self):
+        """Toggle between start and stop recording"""
+        if self.is_recording:
+            self.stop_recording()
+        else:
+            self.start_recording()
+
+    def start_recording(self):
+        """Start microphone recording"""
+        if not PYAUDIO_AVAILABLE:
+            messagebox.showerror("Error", "PyAudio is not installed.\n\nInstall it with:\npip install pyaudio")
+            return
+
+        if self.is_recording:
+            return
+
+        print("🎙️  Starting recording...")
+        self.is_recording = True
+        self.recording_start_time = time.time()
+        self.audio_frames = []
+        self.transcription_buffer = []
+        self.record_text.delete(1.0, tk.END)
+
+        # Update UI
+        self.record_toggle_btn.config(text="⏹️ Stop Recording")
+        self.record_save_btn.config(state=tk.DISABLED)
+        self.record_copy_btn.config(state=tk.DISABLED)
+        self.recording_pulse_state = 0
+        self.record_status_var.set("🔴 Recording...")
+
+        # Start recording thread
+        self.recording_thread = threading.Thread(target=self.record_audio)
+        self.recording_thread.daemon = True
+        self.recording_thread.start()
+        print(f"📝 Live transcription enabled: {self.live_transcribe_var.get()}")
+
+        # Start timer and pulse animation
+        self.update_recording_timer()
+        self.update_recording_pulse()
+
+    def record_audio(self):
+        """Record audio from microphone"""
+        CHUNK = 4096  # Larger buffer size to prevent overflow
+        FORMAT = pyaudio.paInt16  # 16-bit resolution
+        CHANNELS = 1  # Mono
+        RATE = 16000  # 16kHz sample rate for Whisper
+
+        try:
+            print("🎤 Opening audio stream...")
+            audio = pyaudio.PyAudio()
+
+            # Open stream
+            stream = audio.open(
+                format=FORMAT,
+                channels=CHANNELS,
+                rate=RATE,
+                input=True,
+                frames_per_buffer=CHUNK
+            )
+            print("✅ Audio stream opened successfully")
+
+            self.audio_stream = stream
+
+            # Record in chunks and transcribe if live mode is on
+            chunk_buffer = []
+            chunk_count = 0
+            transcription_count = 0  # Track how many transcriptions we've done
+
+            # Adaptive transcription intervals: start very small for quick feedback
+            # First: 1.5s, Second: 3s, Third: 6s, Then: 10s
+            transcription_intervals = [1.5, 3, 6, 10]
+
+            while self.is_recording:
+                try:
+                    # Read with exception_on_overflow=False to handle buffer overflow gracefully
+                    data = stream.read(CHUNK, exception_on_overflow=False)
+                    self.audio_frames.append(data)
+                    chunk_buffer.append(data)
+                    chunk_count += 1
+
+                    # Calculate how much audio we have in the buffer
+                    buffer_duration = len(chunk_buffer) * CHUNK / RATE
+
+                    # Get current interval based on how many transcriptions we've done
+                    if transcription_count < len(transcription_intervals):
+                        current_interval = transcription_intervals[transcription_count]
+                    else:
+                        current_interval = transcription_intervals[-1]  # Keep at 15s
+
+                    # Check if it's time to transcribe
+                    if self.live_transcribe_var.get() and buffer_duration >= current_interval:
+                        transcription_count += 1
+                        print(f"🔄 Transcribing {buffer_duration:.1f}s of audio (transcription #{transcription_count}, next interval: {transcription_intervals[min(transcription_count, len(transcription_intervals)-1)]}s)...")
+                        # Transcribe accumulated buffer in a separate thread to not block recording
+                        audio_data = b''.join(chunk_buffer)
+                        threading.Thread(target=self.transcribe_chunk, args=(audio_data, RATE), daemon=True).start()
+                        chunk_buffer = []
+
+                except IOError as e:
+                    # Handle buffer overflow - just log and continue
+                    print(f"⚠️  Audio buffer overflow (skipping): {e}")
+                    continue
+
+            # Stop and close stream
+            print(f"⏹️  Stopping recording. Total chunks recorded: {chunk_count}")
+            print(f"📊 Total audio frames: {len(self.audio_frames)}")
+            stream.stop_stream()
+            stream.close()
+            audio.terminate()
+            self.audio_stream = None
+
+        except Exception as e:
+            print(f"❌ Recording error: {e}")
+            self.root.after(0, lambda: messagebox.showerror("Recording Error", f"Failed to record: {str(e)}"))
+            self.is_recording = False
+            self.root.after(0, self.update_recording_ui_after_stop)
+
+    def transcribe_chunk(self, audio_data, sample_rate):
+        """Transcribe an audio chunk in real-time"""
+        try:
+            chunk_start = time.time()
+            print(f"🔍 Transcribing chunk ({len(audio_data)} bytes)...")
+
+            # Convert bytes to numpy array
+            convert_start = time.time()
+            audio_np = np.frombuffer(audio_data, dtype=np.int16)
+            # Normalize to float32
+            audio_float = audio_np.astype(np.float32) / 32768.0
+            audio_duration = len(audio_float) / sample_rate
+            convert_time = time.time() - convert_start
+            print(f"   Audio duration: {audio_duration:.1f}s, conversion took {convert_time*1000:.0f}ms")
+
+            # Load model if not loaded
+            if self.model is None:
+                model_load_start = time.time()
+                model_size = self.record_model_var.get()
+                print(f"📥 Loading {model_size} model (first time)...")
+                self.model = WhisperModel(model_size, device="cpu", compute_type="int8")
+                model_load_time = time.time() - model_load_start
+                print(f"✅ Model loaded in {model_load_time:.2f}s")
+
+            # Transcribe
+            lang_name = self.record_lang_var.get()
+            lang_code = self.languages.get(lang_name, "auto")
+            language = None if lang_code == "auto" else lang_code
+
+            print(f"🎯 Starting transcription (language: {lang_name})...")
+            transcribe_start = time.time()
+
+            segments, info = self.model.transcribe(
+                audio_float,
+                language=language,
+                beam_size=3,  # Balanced speed/quality for live mode
+                vad_filter=True
+            )
+
+            # Collect text from segments
+            collect_start = time.time()
+            text = " ".join([segment.text for segment in segments])
+            collect_time = time.time() - collect_start
+            transcribe_time = time.time() - transcribe_start
+
+            print(f"⏱️  Transcription: {transcribe_time:.2f}s (collect text: {collect_time*1000:.0f}ms)")
+            print(f"📝 Result: '{text[:100]}{'...' if len(text) > 100 else ''}'")
+
+            if text.strip():
+                self.transcription_buffer.append(text)
+                # Update UI
+                ui_start = time.time()
+                self.root.after(0, self.update_recording_transcription, text)
+                ui_time = time.time() - ui_start
+                total_time = time.time() - chunk_start
+                print(f"✅ Text added (UI update: {ui_time*1000:.0f}ms, total: {total_time:.2f}s)")
+            else:
+                print("⚠️  No text detected in this chunk (silence or noise)")
+
+        except Exception as e:
+            print(f"❌ Transcription error: {e}")
+            import traceback
+            traceback.print_exc()
+
+    def update_recording_transcription(self, new_text):
+        """Update recording transcription text in UI"""
+        current_text = self.record_text.get(1.0, tk.END).strip()
+        if current_text:
+            self.record_text.insert(tk.END, " " + new_text)
+        else:
+            self.record_text.insert(tk.END, new_text)
+        self.record_text.see(tk.END)
+        # Enable copy button when text is added
+        self.record_copy_btn.config(state=tk.NORMAL)
+
+    def update_recording_timer(self):
+        """Update recording timer"""
+        if self.is_recording:
+            elapsed = time.time() - self.recording_start_time
+            minutes = int(elapsed // 60)
+            seconds = int(elapsed % 60)
+            self.record_stats_var.set(f"Recording time: {minutes:02d}:{seconds:02d}")
+            # Update every second
+            self.root.after(1000, self.update_recording_timer)
+
+    def update_recording_pulse(self):
+        """Animate pulsing recording indicator"""
+        if self.is_recording:
+            # Cycle through different sized dots for pulsing effect
+            pulse_frames = ["🔴 Recording...", "🔸 Recording...", "🔴 Recording..."]
+            self.recording_pulse_state = (self.recording_pulse_state + 1) % len(pulse_frames)
+            self.record_status_var.set(pulse_frames[self.recording_pulse_state])
+            # Update every 600ms for smooth pulsing
+            self.root.after(600, self.update_recording_pulse)
+
+    def stop_recording(self):
+        """Stop microphone recording"""
+        if not self.is_recording:
+            return
+
+        stop_start = time.time()
+        print("🛑 Stopping recording...")
+        self.is_recording = False
+        self.record_status_var.set("⏳ Processing final transcription...")
+
+        # Wait for recording thread to finish
+        if self.recording_thread:
+            thread_wait_start = time.time()
+            print("⏳ Waiting for recording thread to finish...")
+            self.recording_thread.join(timeout=2)
+            thread_wait_time = time.time() - thread_wait_start
+            print(f"✅ Recording thread finished ({thread_wait_time*1000:.0f}ms)")
+
+        # Convert audio frames to numpy array
+        if self.audio_frames:
+            convert_start = time.time()
+            print(f"💾 Converting {len(self.audio_frames)} audio frames...")
+            audio_data = b''.join(self.audio_frames)
+            audio_np = np.frombuffer(audio_data, dtype=np.int16)
+            self.recorded_audio_data = audio_np.astype(np.float32) / 32768.0
+            convert_time = time.time() - convert_start
+            print(f"✅ Audio data ready ({len(self.recorded_audio_data)} samples, conversion: {convert_time*1000:.0f}ms)")
+
+            # Always do final transcription to catch everything
+            print(f"📝 Current transcription buffer has {len(self.transcription_buffer)} chunks")
+            print("🎯 Transcribing complete recording...")
+            transcribe_call_start = time.time()
+            self.transcribe_final_recording(audio_data)
+            transcribe_call_time = time.time() - transcribe_call_start
+            print(f"✅ Transcription call completed ({transcribe_call_time:.2f}s)")
+        else:
+            print("⚠️  No audio frames recorded!")
+
+        # Update UI
+        ui_start = time.time()
+        self.update_recording_ui_after_stop()
+        ui_time = time.time() - ui_start
+        total_stop_time = time.time() - stop_start
+        print(f"✅ Recording stopped successfully (UI update: {ui_time*1000:.0f}ms, total: {total_stop_time:.2f}s)")
+
+    def transcribe_final_recording(self, audio_data):
+        """Transcribe the complete recording after stopping"""
+        try:
+            final_start = time.time()
+            SAMPLE_RATE = 16000
+
+            # Convert bytes to numpy array
+            convert_start = time.time()
+            audio_np = np.frombuffer(audio_data, dtype=np.int16)
+            audio_float = audio_np.astype(np.float32) / 32768.0
+            audio_duration = len(audio_float) / SAMPLE_RATE
+            convert_time = time.time() - convert_start
+            print(f"   Total audio duration: {audio_duration:.1f}s, conversion took {convert_time*1000:.0f}ms")
+
+            # Load model if not loaded
+            if self.model is None:
+                model_load_start = time.time()
+                model_size = self.record_model_var.get()
+                print(f"📥 Loading {model_size} model...")
+                self.model = WhisperModel(model_size, device="cpu", compute_type="int8")
+                model_load_time = time.time() - model_load_start
+                print(f"✅ Model loaded in {model_load_time:.2f}s")
+
+            # Transcribe
+            lang_name = self.record_lang_var.get()
+            lang_code = self.languages.get(lang_name, "auto")
+            language = None if lang_code == "auto" else lang_code
+
+            print(f"🎯 Starting full transcription (language: {lang_name})...")
+            transcribe_start = time.time()
+
+            segments, info = self.model.transcribe(
+                audio_float,
+                language=language,
+                beam_size=3,  # Balanced speed/quality for final transcription
+                vad_filter=True
+            )
+
+            # Collect text from segments
+            collect_start = time.time()
+            text = " ".join([segment.text for segment in segments])
+            collect_time = time.time() - collect_start
+            transcribe_time = time.time() - transcribe_start
+
+            print(f"⏱️  Transcription: {transcribe_time:.2f}s (collect text: {collect_time*1000:.0f}ms)")
+            print(f"📝 Result: '{text[:200]}{'...' if len(text) > 200 else ''}'")
+
+            # Update UI with complete transcription
+            if text.strip():
+                ui_start = time.time()
+                self.root.after(0, self._replace_recording_text, text)
+                ui_time = time.time() - ui_start
+                total_time = time.time() - final_start
+                print(f"✅ Complete transcription added ({len(text)} chars, UI update: {ui_time*1000:.0f}ms)")
+                print(f"⏱️  TOTAL final transcription time: {total_time:.2f}s")
+                self.record_status_var.set("✅ Recording stopped - Transcription complete")
+            else:
+                print("⚠️  No speech detected in recording")
+                self.record_status_var.set("✅ Recording stopped - No speech detected")
+
+        except Exception as e:
+            print(f"❌ Final transcription error: {e}")
+            import traceback
+            traceback.print_exc()
+            self.record_status_var.set("✅ Recording stopped - Transcription failed")
+
+    def _replace_recording_text(self, text):
+        """Replace recording transcription text in UI"""
+        self.record_text.delete(1.0, tk.END)
+        self.record_text.insert(1.0, text)
+        self.record_text.see(tk.END)
+        # Enable copy button
+        self.record_copy_btn.config(state=tk.NORMAL)
+
+    def update_recording_ui_after_stop(self):
+        """Update UI after recording stops"""
+        self.record_toggle_btn.config(text="🔴 Start Recording")
+        self.record_save_btn.config(state=tk.NORMAL)
+
+    def save_recording(self):
+        """Save recording to disk as WAV file"""
+        if not self.audio_frames:
+            messagebox.showwarning("No Recording", "No audio recorded to save.")
+            return
+
+        # Ask user for filename
+        filename = filedialog.asksaveasfilename(
+            defaultextension=".wav",
+            filetypes=[("WAV Files", "*.wav"), ("All Files", "*.*")],
+            initialfile=f"recording_{datetime.now().strftime('%Y%m%d_%H%M%S')}.wav"
+        )
+
+        if filename:
+            try:
+                # Calculate recording duration
+                SAMPLE_RATE = 16000
+                SAMPLE_WIDTH = 2  # 16-bit = 2 bytes
+                audio_data = b''.join(self.audio_frames)
+                audio_duration = len(audio_data) / (SAMPLE_RATE * SAMPLE_WIDTH)  # in seconds
+
+                # Save as WAV
+                with wave.open(filename, 'wb') as wf:
+                    wf.setnchannels(1)  # Mono
+                    wf.setsampwidth(SAMPLE_WIDTH)  # 16-bit
+                    wf.setframerate(SAMPLE_RATE)  # 16kHz
+                    wf.writeframes(audio_data)
+
+                # Also save transcription if available
+                transcription_text = self.record_text.get(1.0, tk.END).strip()
+                if transcription_text:
+                    txt_filename = filename.rsplit('.', 1)[0] + "_transcription.txt"
+                    with open(txt_filename, 'w', encoding='utf-8') as f:
+                        f.write(transcription_text)
+
+                    # Add to history with audio file
+                    recording_duration = time.time() - self.recording_start_time if self.recording_start_time else audio_duration
+
+                    # Get language from record settings
+                    lang_name = self.record_lang_var.get()
+                    lang_code = self.languages.get(lang_name, "auto")
+
+                    self.add_to_history(
+                        filename=os.path.basename(filename),
+                        text=transcription_text,
+                        audio_duration=audio_duration,
+                        transcription_time=recording_duration,
+                        model_size=self.record_model_var.get(),
+                        language=lang_code,
+                        audio_file=filename  # Store the full path to the audio file
+                    )
+
+                    messagebox.showinfo("Saved", f"Recording and transcription saved!\n\nAudio: {os.path.basename(filename)}\nText: {os.path.basename(txt_filename)}\n\nAdded to history.")
+                else:
+                    messagebox.showinfo("Saved", f"Recording saved to {os.path.basename(filename)}")
+
+            except Exception as e:
+                messagebox.showerror("Save Error", f"Failed to save recording: {str(e)}")
 
 
 def main():
