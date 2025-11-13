@@ -1371,12 +1371,12 @@ class TranscriptionApp:
     def update_recording_pulse(self):
         """Animate pulsing recording indicator"""
         if self.is_recording:
-            # Cycle through different sized dots for pulsing effect
-            pulse_frames = ["🔴 Recording...", "🔸 Recording...", "🔴 Recording..."]
+            # Pulse between smaller and bigger red circle
+            pulse_frames = ["● Recording...", "🔴 Recording...", "● Recording..."]
             self.recording_pulse_state = (self.recording_pulse_state + 1) % len(pulse_frames)
             self.record_status_var.set(pulse_frames[self.recording_pulse_state])
-            # Update every 600ms for smooth pulsing
-            self.root.after(600, self.update_recording_pulse)
+            # Update every 500ms for smooth pulsing
+            self.root.after(500, self.update_recording_pulse)
 
     def stop_recording(self):
         """Stop microphone recording"""
