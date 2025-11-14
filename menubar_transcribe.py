@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""
+Voice Transcription Menu Bar Application
+Uses global hotkey (Cmd+Shift+R) to record and transcribe voice to text
+Automatically inserts transcribed text at cursor position
+"""
+
+import rumps
+import threading
+import time
+import numpy as np
+import pyaudio
+import pyperclip
+import pyautogui
+from faster_whisper import WhisperModel
+from pynput import keyboard
+
+
+class VoiceTranscribeApp(rumps.App):
+    def __init__(self):
+        super(VoiceTranscribeApp, self).__init__("🎤", quit_button=None)
+
+        self.status_item = rumps.MenuItem("Status: Ready", callback=None)
+        self.hotkey_info = rumps.MenuItem("Hotkey: Cmd+Shift+R", callback=None)
+        self.quit_item = rumps.MenuItem("Quit", callback=self.quit_app)
+
+        self.menu = [
+            self.status_item,
+            None,
+            self.hotkey_info,
+            None,
+            self.quit_item
+        ]
+
+        self.is_recording = False
+        self.recorded_audio_data = []
+        self.recording_thread = None
+        self.audio = None
+        self.stream = None
+
+        self.model = None
+        self.model_name = "base"
+        self.device = "cpu"
+        self.compute_type = "int8"
+
+        self.CHUNK = 1024
+        self.FORMAT = pyaudio.paInt16
+        self.CHANNELS = 1
+        self.RATE = 16000
+
+        self.hotkey_listener = None
+        self.start_hotkey_listener()
+
+        print("Voice Transcribe Menu Bar App started")
+        print("Press Cmd+Shift+R to start/stop recording")
+
+    def start_hotkey_listener(self):
+        def on_activate():
+            self.toggle_recording()
+
+        def for_canonical(f):
+            return lambda k: f(self.hotkey_listener.canonical(k))
+
+        hotkey = keyboard.HotKey(
+            keyboard.HotKey.parse('<cmd>+<shift>+r'),
+            on_activate
+        )
+
+        self.hotkey_listener = keyboard.Listener(
+            on_press=for_canonical(hotkey.press),
+            on_release=for_canonical(hotkey.release)
+        )
+        self.hotkey_listener.start()
+
+    def toggle_recording(self):
+        if self.is_recording:
+            self.stop_recording()
+        else:
+            self.start_recording()
+
+    def start_recording(self):
+        if self.is_recording:
+            return
+
+        print("\n🔴 Starting recording...")
+        self.status_item.title = "Status: 🔴 Recording..."
+        self.title = "🔴"
+
+        self.is_recording = True
+        self.recorded_audio_data = []
+
+        try:
+            self.audio = pyaudio.PyAudio()
+            self.stream = self.audio.open(
+                format=self.FORMAT,
+                channels=self.CHANNELS,
+                rate=self.RATE,
+                input=True,
+                frames_per_buffer=self.CHUNK
+            )
+
+            self.recording_thread = threading.Thread(target=self.record_audio)
+            self.recording_thread.daemon = True
+            self.recording_thread.start()
+
+            print("✅ Recording started")
+
+        except Exception as e:
+            print(f"❌ Error starting recording: {e}")
+            self.is_recording = False
+            self.status_item.title = "Status: Error"
+            self.title = "❌"
+
+    def record_audio(self):
+        print("🎙️  Recording thread started")
+        try:
+            while self.is_recording:
+                try:
+                    data = self.stream.read(self.CHUNK, exception_on_overflow=False)
+                    audio_chunk = np.frombuffer(data, dtype=np.int16)
+                    self.recorded_audio_data.extend(audio_chunk)
+                except Exception as e:
+                    print(f"Error reading audio: {e}")
+                    break
+        finally:
+            print("🎙️  Recording thread finished")
+
+    def stop_recording(self):
+        if not self.is_recording:
+            return
+
+        print("\n⏹️  Stopping recording...")
+        stop_start = time.time()
+
+        self.status_item.title = "Status: Processing..."
+        self.title = "⏳"
+
+        self.is_recording = False
+
+        if self.recording_thread:
+            self.recording_thread.join(timeout=2)
+
+        if self.stream:
+            self.stream.stop_stream()
+            self.stream.close()
+
+        if self.audio:
+            self.audio.terminate()
+
+        if len(self.recorded_audio_data) == 0:
+            print("⚠️  No audio recorded")
+            self.status_item.title = "Status: Ready"
+            self.title = "🎤"
+            return
+
+        print(f"📝 Processing {len(self.recorded_audio_data)} audio samples...")
+
+        audio_data = np.array(self.recorded_audio_data, dtype=np.int16)
+        audio_float = audio_data.astype(np.float32) / 32768.0
+
+        threading.Thread(target=self.transcribe_and_insert, args=(audio_float,), daemon=True).start()
+
+        total_stop_time = time.time() - stop_start
+        print(f"✅ Recording stopped (total: {total_stop_time:.2f}s)")
+
+    def transcribe_and_insert(self, audio_data):
+        try:
+            print("🔄 Loading Whisper model...")
+            transcribe_start = time.time()
+
+            if self.model is None:
+                model_load_start = time.time()
+                self.model = WhisperModel(
+                    self.model_name,
+                    device=self.device,
+                    compute_type=self.compute_type
+                )
+                model_load_time = time.time() - model_load_start
+                print(f"✅ Model loaded in {model_load_time:.2f}s")
+
+            print(f"🎯 Transcribing {len(audio_data)/self.RATE:.1f}s of audio...")
+
+            segments, info = self.model.transcribe(
+                audio_data,
+                language="ru",
+                beam_size=3,
+                vad_filter=True,
+                vad_parameters=dict(min_silence_duration_ms=500)
+            )
+
+            text_parts = []
+            for segment in segments:
+                text_parts.append(segment.text.strip())
+
+            transcribed_text = " ".join(text_parts).strip()
+
+            transcribe_time = time.time() - transcribe_start
+            print(f"⏱️  Transcription completed in {transcribe_time:.2f}s")
+
+            if transcribed_text:
+                print(f"📝 Transcribed: {transcribed_text}")
+
+                pyperclip.copy(transcribed_text)
+
+                time.sleep(0.1)
+
+                pyautogui.hotkey('command', 'v')
+
+                print("✅ Text inserted at cursor position")
+                self.status_item.title = "Status: Ready"
+                self.title = "🎤"
+            else:
+                print("⚠️  No speech detected")
+                self.status_item.title = "Status: No speech"
+                self.title = "⚠️"
+
+                time.sleep(2)
+                self.status_item.title = "Status: Ready"
+                self.title = "🎤"
+
+        except Exception as e:
+            print(f"❌ Transcription error: {e}")
+            self.status_item.title = "Status: Error"
+            self.title = "❌"
+
+            time.sleep(2)
+            self.status_item.title = "Status: Ready"
+            self.title = "🎤"
+
+    def quit_app(self, _):
+        print("\n👋 Shutting down...")
+
+        if self.is_recording:
+            self.is_recording = False
+            if self.recording_thread:
+                self.recording_thread.join(timeout=2)
+            if self.stream:
+                self.stream.stop_stream()
+                self.stream.close()
+            if self.audio:
+                self.audio.terminate()
+
+        if self.hotkey_listener:
+            self.hotkey_listener.stop()
+
+        rumps.quit_application()
+
+
+if __name__ == "__main__":
+    app = VoiceTranscribeApp()
+    app.run()

@@ -1,4 +1,4 @@
-.PHONY: install run rerun clean build package help
+.PHONY: install run rerun run-menubar rerun-menubar clean build package help
 
 # Default Python (use 3.12 for better compatibility)
 PYTHON := python3.12
@@ -9,18 +9,20 @@ help:
 	@echo "Voice Transcription Desktop App - Makefile Commands"
 	@echo ""
 	@echo "Setup (first time):"
-	@echo "  make install     - Install all dependencies and setup environment"
+	@echo "  make install        - Install all dependencies and setup environment"
 	@echo ""
 	@echo "Usage:"
-	@echo "  make run         - Run the application"
-	@echo "  make rerun       - Kill running app and restart"
+	@echo "  make run            - Run the GUI application"
+	@echo "  make rerun          - Kill running GUI app and restart"
+	@echo "  make run-menubar    - Run the menu bar app (global hotkey: Cmd+Shift+R)"
+	@echo "  make rerun-menubar  - Kill running menu bar app and restart"
 	@echo ""
 	@echo "Distribution:"
-	@echo "  make build       - Build standalone Mac app (.app bundle)"
-	@echo "  make package     - Create distributable DMG file"
+	@echo "  make build          - Build standalone Mac app (.app bundle)"
+	@echo "  make package        - Create distributable DMG file"
 	@echo ""
 	@echo "Maintenance:"
-	@echo "  make clean       - Remove virtual environment and build files"
+	@echo "  make clean          - Remove virtual environment and build files"
 	@echo ""
 
 # Check if ffmpeg is installed
@@ -96,6 +98,29 @@ rerun:
 	@sleep 1
 	@echo ""
 	@$(MAKE) run
+
+# Run the menu bar application
+run-menubar:
+	@if [ ! -d "$(VENV)" ]; then \
+		echo "❌ Virtual environment not found!"; \
+		echo "Run 'make install' first"; \
+		exit 1; \
+	fi
+	@echo "🚀 Starting Voice Transcription Menu Bar App..."
+	@echo ""
+	@echo "Press Cmd+Shift+R to start/stop recording from anywhere"
+	@echo ""
+	$(BIN)/python menubar_transcribe.py
+
+# Kill and restart the menu bar application
+rerun-menubar:
+	@echo "🔄 Restarting Voice Transcription Menu Bar App..."
+	@echo ""
+	@echo "🛑 Killing running instances..."
+	@pkill -f "menubar_transcribe.py" || true
+	@sleep 1
+	@echo ""
+	@$(MAKE) run-menubar
 
 # Build standalone Mac app
 build:

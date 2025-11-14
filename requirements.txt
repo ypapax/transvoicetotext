@@ -1,3 +1,7 @@
 faster-whisper
 pyaudio
 numpy
+rumps
+pynput
+pyperclip
+pyautogui
