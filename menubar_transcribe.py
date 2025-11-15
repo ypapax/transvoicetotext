@@ -14,13 +14,22 @@ import pyperclip
 import pyautogui
 from faster_whisper import WhisperModel
 from pynput import keyboard
+from license_manager import LicenseManager
 
 
 class VoiceTranscribeApp(rumps.App):
     def __init__(self):
         super(VoiceTranscribeApp, self).__init__("🎤", quit_button=None)
 
-        self.status_item = rumps.MenuItem("Status: Ready", callback=None)
+        # Initialize license manager and record install date
+        self.license_manager = LicenseManager()
+        self.license_manager.record_install()  # Only records on first run
+
+        # Get user's access level
+        access_level = self.license_manager.get_access_level()
+        status_msg = self.license_manager.get_status_message()
+
+        self.status_item = rumps.MenuItem(f"Status: {status_msg}", callback=None)
         self.hotkey_info = rumps.MenuItem("Hotkey: Cmd+Shift+R", callback=None)
         self.quit_item = rumps.MenuItem("Quit", callback=self.quit_app)
 
