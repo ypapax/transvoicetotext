@@ -30,12 +30,14 @@ class VoiceTranscribeApp(rumps.App):
         status_msg = self.license_manager.get_status_message()
 
         self.status_item = rumps.MenuItem(f"Status: {status_msg}", callback=None)
-        self.hotkey_info = rumps.MenuItem("Hotkey: Cmd+Option+R", callback=None)
+        self.record_item = rumps.MenuItem("Start Recording", callback=self.toggle_recording_menu)
+        self.hotkey_info = rumps.MenuItem("Hotkey: Ctrl+Shift+R", callback=None)
         self.quit_item = rumps.MenuItem("Quit", callback=self.quit_app)
 
         self.menu = [
             self.status_item,
             None,
+            self.record_item,
             self.hotkey_info,
             None,
             self.quit_item
@@ -61,7 +63,7 @@ class VoiceTranscribeApp(rumps.App):
         self.start_hotkey_listener()
 
         print("Voice Transcribe Menu Bar App started")
-        print("Press Cmd+Option+R to start/stop recording")
+        print("Press Ctrl+Shift+R to start/stop recording (or use menu)")
 
     def start_hotkey_listener(self):
         def on_activate():
@@ -71,7 +73,7 @@ class VoiceTranscribeApp(rumps.App):
             return lambda k: f(self.hotkey_listener.canonical(k))
 
         hotkey = keyboard.HotKey(
-            keyboard.HotKey.parse('<cmd>+<alt>+r'),
+            keyboard.HotKey.parse('<ctrl>+<shift>+r'),
             on_activate
         )
 
@@ -87,12 +89,17 @@ class VoiceTranscribeApp(rumps.App):
         else:
             self.start_recording()
 
+    def toggle_recording_menu(self, _):
+        """Called when user clicks menu item"""
+        self.toggle_recording()
+
     def start_recording(self):
         if self.is_recording:
             return
 
         print("\n🔴 Starting recording...")
         self.status_item.title = "Status: 🔴 Recording..."
+        self.record_item.title = "⏹ Stop Recording"
         self.title = "🔴"
 
         self.is_recording = True
@@ -159,6 +166,7 @@ class VoiceTranscribeApp(rumps.App):
         if len(self.recorded_audio_data) == 0:
             print("⚠️  No audio recorded")
             self.status_item.title = "Status: Ready"
+            self.record_item.title = "Start Recording"
             self.title = "🎤"
             return
 
@@ -217,6 +225,7 @@ class VoiceTranscribeApp(rumps.App):
 
                 print("✅ Text inserted at cursor position")
                 self.status_item.title = "Status: Ready"
+                self.record_item.title = "Start Recording"
                 self.title = "🎤"
             else:
                 print("⚠️  No speech detected")
@@ -225,6 +234,7 @@ class VoiceTranscribeApp(rumps.App):
 
                 time.sleep(2)
                 self.status_item.title = "Status: Ready"
+                self.record_item.title = "Start Recording"
                 self.title = "🎤"
 
         except Exception as e:
@@ -234,6 +244,7 @@ class VoiceTranscribeApp(rumps.App):
 
             time.sleep(2)
             self.status_item.title = "Status: Ready"
+            self.record_item.title = "Start Recording"
             self.title = "🎤"
 
     def quit_app(self, _):
