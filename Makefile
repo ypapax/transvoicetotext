@@ -14,7 +14,7 @@ help:
 	@echo "Usage:"
 	@echo "  make run            - Run the GUI application"
 	@echo "  make rerun          - Kill running GUI app and restart"
-	@echo "  make run-menubar    - Run the menu bar app (global hotkey: Ctrl+Shift+R)"
+	@echo "  make run-menubar    - Run the menu bar app (global hotkey: Option+→)"
 	@echo "  make rerun-menubar  - Kill running menu bar app and restart"
 	@echo ""
 	@echo "Distribution:"
@@ -108,7 +108,7 @@ run-menubar:
 	fi
 	@echo "🚀 Starting Voice Transcription Menu Bar App..."
 	@echo ""
-	@echo "Press Ctrl+Shift+R to start/stop recording (or use menu)"
+	@echo "Press Option+→ to start/stop recording (or use menu)"
 	@echo ""
 	$(BIN)/python menubar_transcribe.py
 
