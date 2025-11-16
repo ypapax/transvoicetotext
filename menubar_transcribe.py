@@ -30,7 +30,7 @@ class VoiceTranscribeApp(rumps.App):
         status_msg = self.license_manager.get_status_message()
 
         self.status_item = rumps.MenuItem(f"Status: {status_msg}", callback=None)
-        self.hotkey_info = rumps.MenuItem("Hotkey: Cmd+Shift+R", callback=None)
+        self.hotkey_info = rumps.MenuItem("Hotkey: Cmd+Option+R", callback=None)
         self.quit_item = rumps.MenuItem("Quit", callback=self.quit_app)
 
         self.menu = [
@@ -61,7 +61,7 @@ class VoiceTranscribeApp(rumps.App):
         self.start_hotkey_listener()
 
         print("Voice Transcribe Menu Bar App started")
-        print("Press Cmd+Shift+R to start/stop recording")
+        print("Press Cmd+Option+R to start/stop recording")
 
     def start_hotkey_listener(self):
         def on_activate():
@@ -71,7 +71,7 @@ class VoiceTranscribeApp(rumps.App):
             return lambda k: f(self.hotkey_listener.canonical(k))
 
         hotkey = keyboard.HotKey(
-            keyboard.HotKey.parse('<cmd>+<shift>+r'),
+            keyboard.HotKey.parse('<cmd>+<alt>+r'),
             on_activate
         )
 
