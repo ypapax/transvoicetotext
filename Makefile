@@ -18,7 +18,9 @@ help:
 	@echo "  make rerun-menubar  - Kill running menu bar app and restart"
 	@echo ""
 	@echo "Distribution:"
-	@echo "  make build          - Build standalone Mac app (.app bundle)"
+	@echo "  make build-app      - Build Voice Transcription.app with PyInstaller"
+	@echo "  make reinstall-app  - Rebuild and launch Voice Transcription.app"
+	@echo "  make build          - Build standalone Mac app with py2app (legacy)"
 	@echo "  make package        - Create distributable DMG file"
 	@echo ""
 	@echo "Maintenance:"
@@ -121,6 +123,45 @@ rerun-menubar:
 	@sleep 1
 	@echo ""
 	@$(MAKE) run-menubar
+
+# Build .app bundle with PyInstaller
+build-app:
+	@if [ ! -d "$(VENV)" ]; then \
+		echo "❌ Virtual environment not found!"; \
+		echo "Run 'make install' first"; \
+		exit 1; \
+	fi
+	@echo "🔨 Building Voice Transcription.app bundle..."
+	@echo ""
+	@$(BIN)/pip install -q pyinstaller
+	@rm -rf "dist/Voice Transcription.app" build "Voice Transcription.spec"
+	@$(BIN)/pyinstaller --name="Voice Transcription" \
+		--windowed \
+		--onedir \
+		--icon=mic_icon.png \
+		--add-data="mic_icon.png:." \
+		--hidden-import=rumps \
+		--hidden-import=AppKit \
+		--hidden-import=Foundation \
+		--osx-bundle-identifier=com.voicetranscription.menubar \
+		menubar_transcribe.py \
+		--noconfirm
+	@echo ""
+	@echo "✅ App bundle built successfully!"
+	@echo "📦 Location: dist/Voice Transcription.app"
+	@echo ""
+
+# Reinstall .app bundle (rebuild and launch)
+reinstall-app:
+	@echo "🔄 Reinstalling Voice Transcription.app..."
+	@echo ""
+	@pkill -f "Voice Transcription" || true
+	@sleep 1
+	@$(MAKE) build-app
+	@echo "🚀 Launching Voice Transcription.app..."
+	@open "dist/Voice Transcription.app"
+	@echo ""
+	@echo "✅ App reinstalled and launched!"
 
 # Build standalone Mac app
 build:
