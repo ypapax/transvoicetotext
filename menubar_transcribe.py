@@ -54,6 +54,10 @@ class VoiceTranscribeApp(rumps.App):
         # Initialize settings manager
         self.settings_manager = SettingsManager()
 
+        # Model configuration - define early for menu display
+        self.model_name = "medium"  # Using medium model for better quality
+        # Other models available: "tiny", "small", "base", "large"
+
         # Get user's access level
         access_level = self.license_manager.get_access_level()
         status_msg = self.license_manager.get_status_message()
@@ -86,8 +90,8 @@ class VoiceTranscribeApp(rumps.App):
         self.audio = None
         self.stream = None
 
+        # Model configuration (model_name defined earlier)
         self.model = None
-        self.model_name = "base"
         self.device = "cpu"
         self.compute_type = "int8"
 
