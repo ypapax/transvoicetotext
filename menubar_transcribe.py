@@ -5,6 +5,27 @@ Uses global hotkey (Cmd+Shift+R) to record and transcribe voice to text
 Automatically inserts transcribed text at cursor position
 """
 
+import setproctitle
+setproctitle.setproctitle('Voice Transcription')
+
+# Set app name before importing rumps
+from AppKit import NSApplication
+from Foundation import NSBundle, NSProcessInfo
+import sys
+import os
+
+# Get the bundle and set name early
+try:
+    bundle = NSBundle.mainBundle()
+    if bundle:
+        info = bundle.localizedInfoDictionary() or bundle.infoDictionary()
+        if info:
+            info['CFBundleName'] = 'Voice Transcription'
+            info['CFBundleDisplayName'] = 'Voice Transcription'
+            info['CFBundleExecutable'] = 'Voice Transcription'
+except:
+    pass
+
 import rumps
 import threading
 import time
@@ -15,23 +36,36 @@ import pyautogui
 from faster_whisper import WhisperModel
 from pynput import keyboard
 from license_manager import LicenseManager
+from settings_manager import SettingsManager
+from hotkey_settings_window import HotkeySettingsWindow
 
 
 class VoiceTranscribeApp(rumps.App):
     def __init__(self):
         super(VoiceTranscribeApp, self).__init__("🎤", quit_button=None)
 
+        # Set application dock icon
+        self.set_app_icon("mic_icon.png")
+
         # Initialize license manager and record install date
         self.license_manager = LicenseManager()
         self.license_manager.record_install()  # Only records on first run
+
+        # Initialize settings manager
+        self.settings_manager = SettingsManager()
 
         # Get user's access level
         access_level = self.license_manager.get_access_level()
         status_msg = self.license_manager.get_status_message()
 
+        # Get custom hotkey from settings
+        hotkey_display = self.settings_manager.get_hotkey_display()
+
         self.status_item = rumps.MenuItem(f"Status: {status_msg}", callback=None)
         self.record_item = rumps.MenuItem("Start Recording", callback=self.toggle_recording_menu)
-        self.hotkey_info = rumps.MenuItem("Hotkey: Option+→", callback=None)
+        self.hotkey_info = rumps.MenuItem(f"Hotkey: {hotkey_display}", callback=None)
+        self.model_info = rumps.MenuItem(f"Model: {self.model_name}", callback=None)
+        self.settings_item = rumps.MenuItem("Settings...", callback=self.show_settings)
         self.quit_item = rumps.MenuItem("Quit", callback=self.quit_app)
 
         self.menu = [
@@ -39,6 +73,9 @@ class VoiceTranscribeApp(rumps.App):
             None,
             self.record_item,
             self.hotkey_info,
+            self.model_info,
+            None,
+            self.settings_item,
             None,
             self.quit_item
         ]
@@ -63,7 +100,52 @@ class VoiceTranscribeApp(rumps.App):
         self.start_hotkey_listener()
 
         print("Voice Transcribe Menu Bar App started")
-        print("Press Option+→ to start/stop recording (or use menu)")
+        print(f"Press {hotkey_display} to start/stop recording (or use menu)")
+
+    def set_app_icon(self, icon_path):
+        """Set the application dock icon and name"""
+        try:
+            from AppKit import NSApplication, NSImage
+            from Foundation import NSBundle, NSProcessInfo
+            import os
+
+            ns_app = NSApplication.sharedApplication()
+
+            # Set application icon
+            if os.path.exists(icon_path):
+                icon = NSImage.alloc().initWithContentsOfFile_(icon_path)
+                if icon:
+                    ns_app.setApplicationIconImage_(icon)
+                    print(f"✅ Application icon set")
+                else:
+                    print(f"⚠️ Failed to load icon")
+            else:
+                print(f"⚠️ Icon file not found: {icon_path}")
+
+            # Try multiple methods to set application name
+            app_name = 'Voice Transcription'
+
+            # Method 1: Set process name
+            try:
+                proc_info = NSProcessInfo.processInfo()
+                proc_info.setProcessName_(app_name)
+                print(f"✅ Process name set to: {app_name}")
+            except Exception as e:
+                print(f"⚠️ Could not set process name: {e}")
+
+            # Method 2: Set bundle info
+            try:
+                bundle = NSBundle.mainBundle()
+                if bundle:
+                    info = bundle.localizedInfoDictionary() or bundle.infoDictionary()
+                    if info:
+                        info['CFBundleName'] = app_name
+                        info['CFBundleDisplayName'] = app_name
+            except Exception as e:
+                print(f"⚠️ Could not set bundle name: {e}")
+
+        except Exception as e:
+            print(f"⚠️ Could not set application icon/name: {e}")
 
     def start_hotkey_listener(self):
         def on_activate():
@@ -72,8 +154,11 @@ class VoiceTranscribeApp(rumps.App):
         def for_canonical(f):
             return lambda k: f(self.hotkey_listener.canonical(k))
 
+        # Get custom hotkey from settings
+        hotkey_string = self.settings_manager.get_hotkey()
+
         hotkey = keyboard.HotKey(
-            keyboard.HotKey.parse('<alt>+<right>'),
+            keyboard.HotKey.parse(hotkey_string),
             on_activate
         )
 
@@ -92,6 +177,29 @@ class VoiceTranscribeApp(rumps.App):
     def toggle_recording_menu(self, _):
         """Called when user clicks menu item"""
         self.toggle_recording()
+
+    def show_settings(self, _):
+        """Show settings window"""
+        settings_window = HotkeySettingsWindow(
+            self.settings_manager,
+            self.reload_hotkey
+        )
+        settings_window.show_settings()
+
+    def reload_hotkey(self):
+        """Reload hotkey after settings change"""
+        # Stop current listener
+        if self.hotkey_listener:
+            self.hotkey_listener.stop()
+
+        # Update display
+        hotkey_display = self.settings_manager.get_hotkey_display()
+        self.hotkey_info.title = f"Hotkey: {hotkey_display}"
+
+        # Restart listener with new hotkey
+        self.start_hotkey_listener()
+
+        print(f"Hotkey updated to: {hotkey_display}")
 
     def start_recording(self):
         if self.is_recording:
@@ -219,9 +327,21 @@ class VoiceTranscribeApp(rumps.App):
 
                 pyperclip.copy(transcribed_text)
 
-                time.sleep(0.1)
+                # Wait for clipboard to update
+                time.sleep(0.3)
 
-                pyautogui.hotkey('command', 'v')
+                # Use more reliable paste method with AppleScript
+                try:
+                    import subprocess
+                    subprocess.run([
+                        'osascript', '-e',
+                        'tell application "System Events" to keystroke "v" using command down'
+                    ], check=True, timeout=2)
+                except Exception as e:
+                    # Fallback to pyautogui if AppleScript fails
+                    print(f"AppleScript paste failed, using fallback: {e}")
+                    time.sleep(0.2)
+                    pyautogui.hotkey('command', 'v')
 
                 print("✅ Text inserted at cursor position")
                 self.status_item.title = "Status: Ready"

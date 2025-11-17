@@ -5,3 +5,5 @@ rumps
 pynput
 pyperclip
 pyautogui
+Pillow
+setproctitle
