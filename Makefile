@@ -147,7 +147,13 @@ build-app:
 		menubar_transcribe.py \
 		--noconfirm
 	@echo ""
-	@echo "✅ App bundle built successfully!"
+	@echo "🔏 Signing app bundle with entitlements..."
+	@codesign --force --deep --sign - \
+		--entitlements entitlements.plist \
+		--options runtime \
+		"dist/Voice Transcription.app"
+	@echo ""
+	@echo "✅ App bundle built and signed successfully!"
 	@echo "📦 Location: dist/Voice Transcription.app"
 	@echo ""
 

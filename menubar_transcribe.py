@@ -8,6 +8,22 @@ Automatically inserts transcribed text at cursor position
 import setproctitle
 setproctitle.setproctitle('Voice Transcription')
 
+# Set up logging to file
+import logging
+from pathlib import Path
+log_dir = Path.home() / 'Library' / 'Logs' / 'VoiceTranscription'
+log_dir.mkdir(parents=True, exist_ok=True)
+log_file = log_dir / 'app.log'
+
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler(log_file),
+        logging.StreamHandler()
+    ]
+)
+
 # Set app name before importing rumps
 from AppKit import NSApplication
 from Foundation import NSBundle, NSProcessInfo
@@ -103,8 +119,8 @@ class VoiceTranscribeApp(rumps.App):
         self.hotkey_listener = None
         self.start_hotkey_listener()
 
-        print("Voice Transcribe Menu Bar App started")
-        print(f"Press {hotkey_display} to start/stop recording (or use menu)")
+        logging.info("Voice Transcribe Menu Bar App started")
+        logging.info(f"Press {hotkey_display} to start/stop recording (or use menu)")
 
     def set_app_icon(self, icon_path):
         """Set the application dock icon and name"""
@@ -120,11 +136,11 @@ class VoiceTranscribeApp(rumps.App):
                 icon = NSImage.alloc().initWithContentsOfFile_(icon_path)
                 if icon:
                     ns_app.setApplicationIconImage_(icon)
-                    print(f"✅ Application icon set")
+                    logging.info(f"✅ Application icon set")
                 else:
-                    print(f"⚠️ Failed to load icon")
+                    logging.warning(f"⚠️ Failed to load icon")
             else:
-                print(f"⚠️ Icon file not found: {icon_path}")
+                logging.warning(f"⚠️ Icon file not found: {icon_path}")
 
             # Try multiple methods to set application name
             app_name = 'Voice Transcription'
@@ -133,9 +149,9 @@ class VoiceTranscribeApp(rumps.App):
             try:
                 proc_info = NSProcessInfo.processInfo()
                 proc_info.setProcessName_(app_name)
-                print(f"✅ Process name set to: {app_name}")
+                logging.info(f"✅ Process name set to: {app_name}")
             except Exception as e:
-                print(f"⚠️ Could not set process name: {e}")
+                logging.warning(f"⚠️ Could not set process name: {e}")
 
             # Method 2: Set bundle info
             try:
@@ -146,10 +162,10 @@ class VoiceTranscribeApp(rumps.App):
                         info['CFBundleName'] = app_name
                         info['CFBundleDisplayName'] = app_name
             except Exception as e:
-                print(f"⚠️ Could not set bundle name: {e}")
+                logging.warning(f"⚠️ Could not set bundle name: {e}")
 
         except Exception as e:
-            print(f"⚠️ Could not set application icon/name: {e}")
+            logging.warning(f"⚠️ Could not set application icon/name: {e}")
 
     def start_hotkey_listener(self):
         def on_activate():
@@ -203,13 +219,13 @@ class VoiceTranscribeApp(rumps.App):
         # Restart listener with new hotkey
         self.start_hotkey_listener()
 
-        print(f"Hotkey updated to: {hotkey_display}")
+        logging.info(f"Hotkey updated to: {hotkey_display}")
 
     def start_recording(self):
         if self.is_recording:
             return
 
-        print("\n🔴 Starting recording...")
+        logging.info("\n🔴 Starting recording...")
         self.status_item.title = "Status: 🔴 Recording..."
         self.record_item.title = "⏹ Stop Recording"
         self.title = "🔴"
@@ -231,16 +247,16 @@ class VoiceTranscribeApp(rumps.App):
             self.recording_thread.daemon = True
             self.recording_thread.start()
 
-            print("✅ Recording started")
+            logging.info("✅ Recording started")
 
         except Exception as e:
-            print(f"❌ Error starting recording: {e}")
+            logging.error(f"❌ Error starting recording: {e}")
             self.is_recording = False
             self.status_item.title = "Status: Error"
             self.title = "❌"
 
     def record_audio(self):
-        print("🎙️  Recording thread started")
+        logging.info("🎙️  Recording thread started")
         try:
             while self.is_recording:
                 try:
@@ -248,16 +264,16 @@ class VoiceTranscribeApp(rumps.App):
                     audio_chunk = np.frombuffer(data, dtype=np.int16)
                     self.recorded_audio_data.extend(audio_chunk)
                 except Exception as e:
-                    print(f"Error reading audio: {e}")
+                    logging.info(f"Error reading audio: {e}")
                     break
         finally:
-            print("🎙️  Recording thread finished")
+            logging.info("🎙️  Recording thread finished")
 
     def stop_recording(self):
         if not self.is_recording:
             return
 
-        print("\n⏹️  Stopping recording...")
+        logging.info("\n⏹️  Stopping recording...")
         stop_start = time.time()
 
         self.status_item.title = "Status: Processing..."
@@ -276,13 +292,13 @@ class VoiceTranscribeApp(rumps.App):
             self.audio.terminate()
 
         if len(self.recorded_audio_data) == 0:
-            print("⚠️  No audio recorded")
+            logging.info("⚠️  No audio recorded")
             self.status_item.title = "Status: Ready"
             self.record_item.title = "Start Recording"
             self.title = "🎤"
             return
 
-        print(f"📝 Processing {len(self.recorded_audio_data)} audio samples...")
+        logging.info(f"📝 Processing {len(self.recorded_audio_data)} audio samples...")
 
         audio_data = np.array(self.recorded_audio_data, dtype=np.int16)
         audio_float = audio_data.astype(np.float32) / 32768.0
@@ -290,11 +306,11 @@ class VoiceTranscribeApp(rumps.App):
         threading.Thread(target=self.transcribe_and_insert, args=(audio_float,), daemon=True).start()
 
         total_stop_time = time.time() - stop_start
-        print(f"✅ Recording stopped (total: {total_stop_time:.2f}s)")
+        logging.info(f"✅ Recording stopped (total: {total_stop_time:.2f}s)")
 
     def transcribe_and_insert(self, audio_data):
         try:
-            print("🔄 Loading Whisper model...")
+            logging.info("🔄 Loading Whisper model...")
             transcribe_start = time.time()
 
             if self.model is None:
@@ -305,16 +321,15 @@ class VoiceTranscribeApp(rumps.App):
                     compute_type=self.compute_type
                 )
                 model_load_time = time.time() - model_load_start
-                print(f"✅ Model loaded in {model_load_time:.2f}s")
+                logging.info(f"✅ Model loaded in {model_load_time:.2f}s")
 
-            print(f"🎯 Transcribing {len(audio_data)/self.RATE:.1f}s of audio...")
+            logging.info(f"🎯 Transcribing {len(audio_data)/self.RATE:.1f}s of audio...")
 
             segments, info = self.model.transcribe(
                 audio_data,
                 language="ru",
                 beam_size=3,
-                vad_filter=True,
-                vad_parameters=dict(min_silence_duration_ms=500)
+                vad_filter=False
             )
 
             text_parts = []
@@ -324,10 +339,10 @@ class VoiceTranscribeApp(rumps.App):
             transcribed_text = " ".join(text_parts).strip()
 
             transcribe_time = time.time() - transcribe_start
-            print(f"⏱️  Transcription completed in {transcribe_time:.2f}s")
+            logging.info(f"⏱️  Transcription completed in {transcribe_time:.2f}s")
 
             if transcribed_text:
-                print(f"📝 Transcribed: {transcribed_text}")
+                logging.info(f"📝 Transcribed: {transcribed_text}")
 
                 pyperclip.copy(transcribed_text)
 
@@ -343,16 +358,16 @@ class VoiceTranscribeApp(rumps.App):
                     ], check=True, timeout=2)
                 except Exception as e:
                     # Fallback to pyautogui if AppleScript fails
-                    print(f"AppleScript paste failed, using fallback: {e}")
+                    logging.info(f"AppleScript paste failed, using fallback: {e}")
                     time.sleep(0.2)
                     pyautogui.hotkey('command', 'v')
 
-                print("✅ Text inserted at cursor position")
+                logging.info("✅ Text inserted at cursor position")
                 self.status_item.title = "Status: Ready"
                 self.record_item.title = "Start Recording"
                 self.title = "🎤"
             else:
-                print("⚠️  No speech detected")
+                logging.info("⚠️  No speech detected")
                 self.status_item.title = "Status: No speech"
                 self.title = "⚠️"
 
@@ -362,7 +377,7 @@ class VoiceTranscribeApp(rumps.App):
                 self.title = "🎤"
 
         except Exception as e:
-            print(f"❌ Transcription error: {e}")
+            logging.error(f"❌ Transcription error: {e}", exc_info=True)
             self.status_item.title = "Status: Error"
             self.title = "❌"
 
@@ -372,7 +387,7 @@ class VoiceTranscribeApp(rumps.App):
             self.title = "🎤"
 
     def quit_app(self, _):
-        print("\n👋 Shutting down...")
+        logging.info("\n👋 Shutting down...")
 
         if self.is_recording:
             self.is_recording = False
